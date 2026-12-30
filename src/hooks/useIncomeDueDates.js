@@ -8,7 +8,7 @@ import { detectCycle, suggestDueDay, usesDayOfMonth, patternKey, canonicalizeKey
 /**
  * Works out when each recurring income source actually lands, and how much
  * it deposits, from transactions already matched to an income_items row
- * (matched_income_id, set by matchIncomeTransactions in fuzzyMatch.js).
+ * (matched_income_id, set by matchIncome in incomeMatch.js).
  *
  * Income runs through the same cadence engine as recurring expenses, and
  * for the same reason: most paychecks are biweekly, not monthly. A biweekly

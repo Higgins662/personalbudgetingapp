@@ -89,7 +89,7 @@ export default function Welcome() {
   useEffect(() => {
     let alive = true
     if (!user) return
-    userHasBudget(user.id).then(result => { if (alive) setHasBudget(result) })
+    userHasBudget(user.id).then(result => { if (alive) setHasBudget(result) }).catch(() => {})
     return () => { alive = false }
   }, [user])
 

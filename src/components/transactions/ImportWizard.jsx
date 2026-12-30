@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo, useEffect } from 'react'
 import { readStatement, layoutFor, mappingProblem, extractTransactions, signature } from '../../lib/csvParser'
-import { autoMatch, matchIncomeTransactions } from '../../lib/fuzzyMatch'
+import { autoMatch } from '../../lib/fuzzyMatch'
+import { matchIncome } from '../../lib/incomeMatch'
 import { fmt } from '../../lib/format'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
@@ -137,7 +138,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     // failure just means no 'Others categorize this as ...' hints.
     const globalSuggestions = await suggestCategories(txNormal.map(t => t.description))
     const matchedExpenses = autoMatch(txNormal, allExpenses, personalRules, globalSuggestions, 0.4, systemCategoryIds)
-    const matched = matchIncomeTransactions(matchedExpenses, income)
+    const matched = matchIncome(matchedExpenses, income, transactions)
     setPreview(matched)
     setPreviewOrder(sortPreviewIndices(matched))
     setAttentionCount(matched.filter(needsAttention).length)

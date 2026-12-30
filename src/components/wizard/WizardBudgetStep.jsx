@@ -1,77 +1,36 @@
-import { useMemo } from 'react'
 import { fmt } from '../../lib/format'
-import { collapseToCategories, calculateBudgets, estimateMonths } from '../../lib/transactionAnalysis'
-import { normalizePattern } from '../../lib/fuzzyMatch'
 import './WizardSteps.css'
 
 /**
  * Step 5: Set your budget.
  *
  * Props:
- *   transactions    — all staged debit transactions with assignedCategoryId
- *   incomeSelections — checked income groups with labels + totals
- *   categories      — full category list
- *   assignments     — { [payeeKey]: categoryId }
+ *   accounts        — [{ name }] — the statements this is based on
+ *   suggestion      — from suggestBudget() in lib/setupPlan
  *   budgetOverrides — { [categoryId]: manualAmount } — controlled from parent
  *   onOverridesChange — (overrides) => void
  *   savingsPct      — 0–50 — controlled from parent
  *   onSavingsPctChange — (pct) => void
  */
 export default function WizardBudgetStep({
-  transactions,
-  incomeSelections,
-  categories,
-  assignments,
+  accounts,
+  suggestion: { months, spending, yearly, income },
   budgetOverrides,
   onOverridesChange,
   savingsPct,
   onSavingsPctChange,
 }) {
-  // Tag each transaction with its assigned category
-  const taggedTx = useMemo(() => transactions.map(tx => {
-    const key = normalizePattern(tx.description)
-    return { ...tx, assignedCategoryId: assignments[key] ?? null }
-  }), [transactions, assignments])
+  const sum = (list, value) => list.reduce((s, x) => s + value(x), 0)
+  const monthlyIncome = sum(income, s => s.actual)
+  const budgeted      = sum(spending, s => s.budget)
+  const yearlyTotal   = sum(yearly, y => y.budget)
+  const netMonthly    = monthlyIncome - budgeted - yearlyTotal / 12
+  const saved         = sum(spending.filter(s => !s.fixed), s => Math.max(0, s.actual - s.budget))
 
-  const months = useMemo(() => estimateMonths(transactions), [transactions])
-
-  const categoryTotals = useMemo(() =>
-    collapseToCategories(
-      Object.entries(assignments).map(([key, catId]) => {
-        const cat = categories.find(c => c.id === catId)
-        const groupTx = taggedTx.filter(tx =>
-          normalizePattern(tx.description) === key
-        )
-        const total = groupTx.reduce((s, t) => s + Math.abs(t.amount), 0)
-        return { key, assignedCategoryId: catId, assignedCategoryName: cat?.name ?? '', total, groups: [] }
-      }),
-      categories
-    ),
-    [assignments, taggedTx, categories]
-  )
-
-  const budgets = useMemo(() =>
-    calculateBudgets(categoryTotals, months, savingsPct, budgetOverrides, categories),
-    [categoryTotals, months, savingsPct, budgetOverrides, categories]
-  )
-
-  // Income totals
-  const totalIncomeActual = Object.values(incomeSelections)
-    .filter(s => s.checked)
-    .reduce((sum, s) => sum + (s.total || 0), 0)
-  const monthlyIncome = totalIncomeActual / months
-
-  const totalBudgetedExpenses = Object.values(budgets).reduce((s, v) => s + v, 0)
-  const netMonthly = monthlyIncome - totalBudgetedExpenses
-  const additionalSavings = Object.entries(budgets)
-    .filter(([catId]) => {
-      const cat = categories.find(c => c.id === catId)
-      return cat && !['Housing', 'Savings'].some(n => cat.name.toLowerCase().includes(n.toLowerCase()))
-    })
-    .reduce((s, [catId]) => {
-      const actual = (categoryTotals.find(c => c.categoryId === catId)?.total ?? 0) / months
-      return s + Math.max(0, actual - (budgets[catId] ?? actual))
-    }, 0)
+  const inWords = n => (n < 1.5 ? '1 month' : `${Math.round(n)} months`)
+  const history = new Set(months.map(inWords)).size === 1
+    ? inWords(months[0])
+    : accounts.map((a, i) => `${inWords(months[i])} of ${a.name}`).join(', ')
 
   function handleOverride(catId, val) {
     const num = parseFloat(val)
@@ -88,7 +47,7 @@ export default function WizardBudgetStep({
   return (
     <div>
       <p className="wiz-step-hint">
-        Based on <strong>{months < 1.5 ? '1 month' : `${Math.round(months)} months`}</strong> of transactions,
+        Based on <strong>{history}</strong>,
         here's your spending by category. Adjust the savings target or any individual amount to set your budget.
       </p>
 
@@ -99,12 +58,12 @@ export default function WizardBudgetStep({
           <div className="wiz-scard-lbl">Monthly Income</div>
         </div>
         <div className="wiz-scard">
-          <div className="wiz-scard-val v-red">{fmt(totalBudgetedExpenses)}</div>
-          <div className="wiz-scard-lbl">Budgeted Expenses</div>
+          <div className="wiz-scard-val v-red">{fmt(budgeted + yearlyTotal / 12)}</div>
+          <div className="wiz-scard-lbl">Monthly Expenses</div>
         </div>
         <div className="wiz-scard">
           <div className="wiz-scard-val" style={{ color: netMonthly >= 0 ? 'var(--green)' : 'var(--red)' }}>
-            {netMonthly >= 0 ? '+' : ''}{fmt(netMonthly)}
+            {fmt(netMonthly, { sign: true })}
           </div>
           <div className="wiz-scard-lbl">Monthly Net</div>
         </div>
@@ -114,7 +73,7 @@ export default function WizardBudgetStep({
       <div className="wiz-slider-card">
         <div className="wiz-slider-hdr">
           <span>Savings target</span>
-          <span className="wiz-slider-val">{savingsPct}% reduction in discretionary spending</span>
+          <span className="wiz-slider-val">{savingsPct}% less, except fixed costs</span>
         </div>
         <input
           type="range" min="0" max="50" step="1"
@@ -127,9 +86,9 @@ export default function WizardBudgetStep({
           <span>25%</span>
           <span>50%</span>
         </div>
-        {additionalSavings > 0 && (
+        {savingsPct > 0 && saved > 0 && (
           <div className="wiz-slider-impact">
-            At {savingsPct}% you'd save an additional <strong className="v-green">{fmt(additionalSavings)}/month</strong>
+            At {savingsPct}% you'd save an additional <strong className="v-green">{fmt(saved)}/month</strong>
           </div>
         )}
       </div>
@@ -146,22 +105,18 @@ export default function WizardBudgetStep({
             </tr>
           </thead>
           <tbody>
-            {categoryTotals.map(cat => {
-              const monthlyActual = cat.total / months
-              const budget = budgets[cat.categoryId] ?? Math.floor(monthlyActual)
-              const isOverridden = budgetOverrides[cat.categoryId] !== undefined
-              const catObj = categories.find(c => c.id === cat.categoryId)
-
+            {spending.map(({ category, actual, budget, fixed, overridden }) => {
               return (
-                <tr key={cat.categoryId}>
+                <tr key={category.id}>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '.4rem' }}>
-                      {catObj && <span style={{ width: 8, height: 8, borderRadius: '50%', background: catObj.color, flexShrink: 0, display: 'inline-block' }} />}
-                      <span style={{ fontSize: '.875rem' }}>{cat.categoryName}</span>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: category.color, flexShrink: 0, display: 'inline-block' }} />
+                      <span style={{ fontSize: '.875rem' }}>{category.name}</span>
+                      {fixed && savingsPct > 0 && <span style={{ fontSize: '.72rem', color: 'var(--ink3)' }}>fixed cost</span>}
                     </div>
                   </td>
                   <td className="r mono" style={{ fontSize: '.85rem', color: 'var(--ink3)' }}>
-                    {fmt(monthlyActual)}
+                    {fmt(actual)}
                   </td>
                   <td className="r">
                     <input
@@ -169,17 +124,17 @@ export default function WizardBudgetStep({
                       min="0"
                       step="1"
                       value={budget}
-                      onChange={e => handleOverride(cat.categoryId, e.target.value)}
+                      onChange={e => handleOverride(category.id, e.target.value)}
                       className="wiz-budget-input"
-                      style={{ borderColor: isOverridden ? 'var(--blue)' : undefined }}
+                      style={{ borderColor: overridden ? 'var(--blue)' : undefined }}
                     />
                   </td>
                   <td>
-                    {isOverridden && (
+                    {overridden && (
                       <button
                         className="del-btn"
                         title="Reset to suggested"
-                        onClick={() => clearOverride(cat.categoryId)}
+                        onClick={() => clearOverride(category.id)}
                       >↺</button>
                     )}
                   </td>
@@ -190,13 +145,20 @@ export default function WizardBudgetStep({
           <tfoot>
             <tr>
               <td>Total</td>
-              <td className="r mono">{fmt(categoryTotals.reduce((s, c) => s + c.total / months, 0))}</td>
-              <td className="r mono">{fmt(totalBudgetedExpenses)}</td>
+              <td className="r mono">{fmt(sum(spending, s => s.actual))}</td>
+              <td className="r mono">{fmt(budgeted)}</td>
               <td />
             </tr>
           </tfoot>
         </table>
       </div>
+
+      {yearly.length > 0 && (
+        <p className="wiz-step-hint" style={{ marginTop: '1rem' }}>
+          Plus <strong>{fmt(yearlyTotal)}</strong> a year in yearly costs ({fmt(yearlyTotal / 12)} a month set aside):{' '}
+          {yearly.map(y => `${y.label} ${fmt(y.budget)}`).join(', ')}.
+        </p>
+      )}
     </div>
   )
 }

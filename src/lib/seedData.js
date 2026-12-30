@@ -1,9 +1,8 @@
 /**
  * Default seed data.
  *
- * Categories are always seeded (18 total — 17 budget + 1 system).
- * Income/expense rows are only seeded as a fallback for users who skip
- * the CSV upload during onboarding — all amounts start at 0.
+ * Categories are always created, each with a monthly budget line. The income
+ * rows are only for users who skip the statement upload.
  */
 
 export const DEFAULT_CATEGORIES = [
@@ -36,28 +35,6 @@ export const DEFAULT_CATEGORIES = [
 ]
 
 export const DEFAULT_INCOME = [
-  { label: 'Primary Income', budgeted: 0, actual: 0, note: '', sort_order: 0 },
-  { label: 'Other Income',   budgeted: 0, actual: 0, note: '', sort_order: 1 },
+  { label: 'Primary Income', budgeted: 0, sort_order: 0 },
+  { label: 'Other Income',   budgeted: 0, sort_order: 1 },
 ]
-
-export const DEFAULT_MONTHLY_EXPENSES = [
-  { label: 'Mortgage/Rent',                  budgeted: 0, actual: 0, note: '', category_name: 'Mortgage/Rent',                  sort_order: 0  },
-  { label: 'Fuel/Gas',           budgeted: 0, actual: 0, note: '', category_name: 'Fuel/Gas',                sort_order: 1  },
-  { label: 'Food & Groceries',         budgeted: 0, actual: 0, note: '', category_name: 'Food & Groceries',         sort_order: 2  },
-  { label: 'Dining & Restaurants',     budgeted: 0, actual: 0, note: '', category_name: 'Dining & Restaurants',     sort_order: 3  },
-  { label: 'Utilities',                budgeted: 0, actual: 0, note: '', category_name: 'Utilities',                sort_order: 4  },
-  { label: 'Health/Medical',                   budgeted: 0, actual: 0, note: '', category_name: 'Health/Medical',                   sort_order: 5  },
-  { label: 'Insurance',                budgeted: 0, actual: 0, note: '', category_name: 'Insurance',                sort_order: 6  },
-  { label: 'Streaming Services',       budgeted: 0, actual: 0, note: '', category_name: 'Streaming Services',       sort_order: 7  },
-  { label: 'Subscriptions/Memberships',budgeted: 0, actual: 0, note: '', category_name: 'Subscriptions/Memberships',sort_order: 8  },
-  { label: 'Personal Care',            budgeted: 0, actual: 0, note: '', category_name: 'Personal Care',            sort_order: 9  },
-  { label: 'Home Maintenance',         budgeted: 0, actual: 0, note: '', category_name: 'Home Maintenance',         sort_order: 10 },
-  { label: 'Entertainment',            budgeted: 0, actual: 0, note: '', category_name: 'Entertainment',            sort_order: 11 },
-  { label: 'Travel',                   budgeted: 0, actual: 0, note: '', category_name: 'Travel',                   sort_order: 12 },
-  { label: 'Gifts & Donations',        budgeted: 0, actual: 0, note: '', category_name: 'Gifts & Donations',        sort_order: 13 },
-  { label: 'Pet Expenses',             budgeted: 0, actual: 0, note: '', category_name: 'Pet Expenses',             sort_order: 14 },
-  { label: 'Savings',                  budgeted: 0, actual: 0, note: '', category_name: 'Savings',                  sort_order: 15 },
-  { label: 'Other/Unplanned',                    budgeted: 0, actual: 0, note: '', category_name: 'Other/Unplanned',                    sort_order: 16 },
-]
-
-export const DEFAULT_ANNUAL_EXPENSES = []

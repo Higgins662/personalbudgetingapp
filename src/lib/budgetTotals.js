@@ -49,6 +49,19 @@ export function computeTotals({ income, monthly, annual, annualForMonth, categor
 }
 
 /**
+ * Percent over budget last period, or null if it wasn't by more than 15%.
+ * Worked out from last period as it stands now. The database also stores a
+ * flag, but sets it when the new month opens, which is usually before last
+ * month's statement has been imported.
+ */
+export function overspend(lastPeriodItem) {
+  const { actual = 0, budgeted = 0 } = lastPeriodItem ?? {}
+  if (!(budgeted > 0)) return null
+  const pct = Math.round((actual / budgeted - 1) * 100)
+  return pct > 15 ? pct : null
+}
+
+/**
  * How much of a budget is used. `pct` is the true figure (180 when 80% over);
  * `barWidth` is what fits in a progress bar. pct is null with no budget set.
  */

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
-import { computeTotals, isSystemCategory } from '../lib/budgetTotals'
+import { computeTotals, isSystemCategory, overspend } from '../lib/budgetTotals'
 
 export { isSystemCategory }
 
@@ -78,23 +78,22 @@ export function useBudget(periods) {
     return periods.updatePeriodItem(row.period_item_id, field, value)
   }
 
-  function mergePeriod(items, periodItems, itemType) {
+  function mergePeriod(items, periodItems, itemType, lastPeriodItems = []) {
     return items.map(item => {
       const pi = periodItems?.find(p => p.item_id === item.id && p.item_type === itemType)
       return {
         ...item,
         budgeted:       pi?.budgeted ?? 0,
         actual:         pi?.actual ?? 0,
-        flagged:        pi?.flagged ?? false,
-        flag_variance:  pi?.flag_variance ?? null,
+        overLast:       overspend(lastPeriodItems.find(p => p.item_id === item.id)),
         period_item_id: pi?.id ?? null,
       }
     })
   }
 
   const incomeWithPeriod  = periods ? mergePeriod(income,  periods.monthItems, 'income')  : income
-  const monthlyWithPeriod = periods ? mergePeriod(monthly, periods.monthItems, 'expense') : monthly
-  const annualWithPeriod  = periods ? mergePeriod(annual,  periods.yearItems,  'expense') : annual
+  const monthlyWithPeriod = periods ? mergePeriod(monthly, periods.monthItems, 'expense', periods.prevMonthItems) : monthly
+  const annualWithPeriod  = periods ? mergePeriod(annual,  periods.yearItems,  'expense', periods.prevYearItems) : annual
   const annualForMonth    = periods ? mergePeriod(annual,  periods.monthYearItems, 'expense') : annual
 
   function makeUpdater(table, setFn, rows) {

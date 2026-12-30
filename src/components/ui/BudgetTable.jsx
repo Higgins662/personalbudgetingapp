@@ -139,7 +139,7 @@ export default function BudgetTable({
                           value={row.label}
                           onSave={v => onUpdate(row.id, 'label', v)}
                         />
-                        {row.flagged && <FlagBadge variance={row.flag_variance} />}
+                        <FlagBadge variance={row.overLast} />
                       </div>
                     </td>
                   )}
@@ -405,7 +405,7 @@ function MobileRow({ row, diff, enabled, categories, bankAccounts, showCategory,
           <RowToggle enabled={enabled} onChange={v => { onUpdate(row.id, 'enabled', v) }} />
           {cat && <span className="mob-cat-dot" style={{ background: cat.color }} />}
           <span className="mob-label">{row.label}</span>
-          {row.flagged && <FlagBadge variance={row.flag_variance} />}
+          <FlagBadge variance={row.overLast} />
         </div>
         <div className="mob-row-right">
           <span className="mono" style={{ fontSize: '.85rem' }}>{fmt(row.actual || 0)}</span>

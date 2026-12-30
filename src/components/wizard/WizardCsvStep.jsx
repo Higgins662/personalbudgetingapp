@@ -12,12 +12,11 @@ import ColumnMapper from '../transactions/ColumnMapper'
  *   4. Repeat for as many banks as they have, or click "Continue" when done
  *
  * Props:
- *   expenseItems   — all monthly + annual expense items, for fuzzy matching
  *   pendingBanks   — array of { name, colMap, transactions } already staged
  *   onAddBank      — (bankDraft) => void — appends a staged bank
  *   onRemoveBank   — (index) => void
  */
-export default function WizardCsvStep({ expenseItems, pendingBanks, onAddBank, onRemoveBank }) {
+export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank }) {
   const fileRef = useRef(null)
 
   const [stage, setStage] = useState('name') // 'name' | 'upload' | 'map'

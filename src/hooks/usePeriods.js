@@ -34,6 +34,9 @@ export function usePeriods() {
   const [yearItems,  setYearItems]  = useState([]) // period_items for the year on the Yearly tab
   const [monthYearItems, setMonthYearItems] = useState([]) // ...and for the year the viewed month falls in
 
+  const [prevMonthItems, setPrevMonthItems] = useState([]) // the periods before those, for overspend warnings
+  const [prevYearItems,  setPrevYearItems]  = useState([])
+
   const [viewingMonth, setViewingMonth] = useState(startOfMonth())
   const [viewingYear,  setViewingYear]  = useState(startOfYear())
 
@@ -129,6 +132,25 @@ export function usePeriods() {
   useEffect(() => { if (!loading) loadYearItems(viewingYear) },   [viewingYear,  loading, loadYearItems])
   useEffect(() => { if (!loading) loadMonthYearItems(monthsYear) }, [monthsYear, loading, loadMonthYearItems])
 
+  // Neighbouring periods that exist — see previousAvailable() for why this
+  // isn't simply "one month either side".
+  const prevMonth = previousAvailable(availableMonths, viewingMonth)
+  const nextMonth = nextAvailable(availableMonths, viewingMonth)
+  const prevYear  = previousAvailable(availableYears, viewingYear)
+  const nextYear  = nextAvailable(availableYears, viewingYear)
+
+  useEffect(() => {
+    if (loading) return
+    let alive = true
+    const load = async (type, start, set) => {
+      const items = start ? await fetchItems(type, start) : []
+      if (alive) set(items)
+    }
+    load('monthly', prevMonth, setPrevMonthItems)
+    load('yearly',  prevYear,  setPrevYearItems)
+    return () => { alive = false }
+  }, [loading, prevMonth, prevYear, fetchItems])
+
   // ── Manual rollover ──────────────────────────────────────────────────────
   async function startNewMonth() {
     if (!currentMonthPeriod) return
@@ -181,13 +203,6 @@ export function usePeriods() {
   const isViewingCurrentMonth = viewingMonth === currentMonthPeriod?.period_start
   const isViewingCurrentYear  = viewingYear  === currentYearPeriod?.period_start
 
-  // Neighbouring periods that exist — see previousAvailable() for why this
-  // isn't simply "one month either side".
-  const prevMonth = previousAvailable(availableMonths, viewingMonth)
-  const nextMonth = nextAvailable(availableMonths, viewingMonth)
-  const prevYear  = previousAvailable(availableYears, viewingYear)
-  const nextYear  = nextAvailable(availableYears, viewingYear)
-
   // The last month before "current" — most likely where the real, most recent
   // activity lives. Distinct from genuinely old months two or more back,
   // where "view only" framing still applies.
@@ -208,7 +223,7 @@ export function usePeriods() {
     goNextMonth: () => nextMonth && setViewingMonth(nextMonth),
     goPrevYear:  () => prevYear  && setViewingYear(prevYear),
     goNextYear:  () => nextYear  && setViewingYear(nextYear),
-    monthItems, yearItems, monthYearItems,
+    monthItems, yearItems, monthYearItems, prevMonthItems, prevYearItems,
     updatePeriodItem, ensurePeriodItem,
     startNewMonth, startNewYear,
     reload: init,
