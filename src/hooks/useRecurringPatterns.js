@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
+import { fetchAll } from '../lib/fetchAll'
+import { localDate } from '../lib/periods'
 import { normalizePattern } from '../lib/fuzzyMatch'
 import { detectCycle, suggestDueDay, usesDayOfMonth, patternKey, anchorDaysOf } from '../lib/cadence'
 
@@ -122,15 +124,15 @@ export function useRecurringPatterns(months = 12) {
 
     const since = new Date()
     since.setMonth(since.getMonth() - months)
-    const sinceStr = since.toISOString().slice(0, 10)
+    const sinceStr = localDate(since)
 
     const [txRes, dueDaysRes, itemsRes, catsRes] = await Promise.all([
-      supabase
+      fetchAll(() => supabase
         .from('transactions')
         .select('id, description, amount, date, matched_expense_id, ignored')
         .eq('user_id', user.id)
         .gte('date', sinceStr)
-        .order('date', { ascending: false }),
+        .order('date', { ascending: false }).order('id')),
       supabase
         .from('recurring_due_days')
         .select('id, pattern, due_day')

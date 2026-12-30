@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react'
-import { parseCSV, getCSVHeaders, extractTransactions, guessColMap } from '../../lib/csvParser'
+import { readStatement, extractTransactions, mappingProblem } from '../../lib/csvParser'
+import ColumnMapper from '../transactions/ColumnMapper'
 
 /**
  * Step 4 of the setup wizard: upload one or more bank statement CSVs.
@@ -22,31 +23,27 @@ export default function WizardCsvStep({ expenseItems, pendingBanks, onAddBank, o
   const [stage, setStage] = useState('name') // 'name' | 'upload' | 'map'
   const [bankName, setBankName] = useState('')
   const [csvFile, setCsvFile] = useState(null)
-  const [csvHeaders, setCsvHeaders] = useState([])
-  const [csvRows, setCsvRows] = useState([])
-  const [colMap, setColMap] = useState({ dateCol: '', descCol: '', amountCol: '', amountSign: 'negative', creditCol: '' })
+  const [statement, setStatement] = useState(null) // { headers, rows }
+  const [colMap, setColMap] = useState(null)
   const [error, setError] = useState('')
 
   function resetForm() {
     setStage('name'); setBankName(''); setCsvFile(null)
-    setCsvHeaders([]); setCsvRows([])
-    setColMap({ dateCol: '', descCol: '', amountCol: '', amountSign: 'negative', creditCol: '' })
+    setStatement(null); setColMap(null)
     setError('')
-    if (fileRef.current) fileRef.current.value = ''
   }
 
   function handleFile(e) {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = '' // so choosing the same file again still counts
     const reader = new FileReader()
     reader.onload = ev => {
-      const text = ev.target.result
-      const headers = getCSVHeaders(text)
-      const rows = parseCSV(text)
+      const read = readStatement(ev.target.result)
+      if (!read.rows.length) { setError('That file has no transactions in it.'); return }
       setCsvFile(file)
-      setCsvHeaders(headers)
-      setCsvRows(rows)
-      setColMap(guessColMap(headers))
+      setStatement(read)
+      setColMap(read.colMap)
       setStage('map')
       setError('')
     }
@@ -54,20 +51,9 @@ export default function WizardCsvStep({ expenseItems, pendingBanks, onAddBank, o
   }
 
   function handleAddThisBank() {
-    const splitMode = colMap.amountSign === 'split'
-    if (!colMap.dateCol || !colMap.descCol) {
-      setError('Please select Date and Description columns.')
-      return
-    }
-    if (splitMode && (!colMap.amountCol || !colMap.creditCol)) {
-      setError('Please select both the Debits and Credits columns.')
-      return
-    }
-    if (!splitMode && !colMap.amountCol) {
-      setError('Please select the Amount column.')
-      return
-    }
-    const raw = extractTransactions(csvRows, colMap, null) // bank_account_id filled in after save
+    const problem = mappingProblem(colMap)
+    if (problem) { setError(problem); return }
+    const raw = extractTransactions(statement.rows, colMap, null) // bank_account_id filled in after save
     if (!raw.length) {
       setError('No valid transactions found. Check your column mapping.')
       return
@@ -147,92 +133,10 @@ export default function WizardCsvStep({ expenseItems, pendingBanks, onAddBank, o
       {stage === 'map' && (
         <div className="fadein">
           <p className="rec-map-hint">
-            Found <strong>{csvRows.length}</strong> rows in <strong>{csvFile?.name}</strong>.
-            Map the columns below.
+            Found <strong>{statement.rows.length}</strong> rows in <strong>{csvFile?.name}</strong>.
+            Check that we read them correctly.
           </p>
-          {/* ── CSV preview: header + first 3 rows ── */}
-          <div className="csv-preview-wrap">
-            <div className="csv-preview-scroll">
-              <table className="csv-preview-table">
-                <thead>
-                  <tr>
-                    {csvHeaders.map(h => <th key={h}>{h}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {csvRows.slice(0, 3).map((row, i) => (
-                    <tr key={i}>
-                      {csvHeaders.map(h => <td key={h}>{row[h] ?? ''}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="fgrid">
-            <div className="fg">
-              <label>Date column</label>
-              <select value={colMap.dateCol} onChange={e => setColMap(m => ({ ...m, dateCol: e.target.value }))}>
-                <option value="">— Select —</option>
-                {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-              </select>
-            </div>
-            <div className="fg">
-              <label>Description column</label>
-              <select value={colMap.descCol} onChange={e => setColMap(m => ({ ...m, descCol: e.target.value }))}>
-                <option value="">— Select —</option>
-                {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-              </select>
-            </div>
-            <div className="fg">
-              <label>How many amount columns?</label>
-              <select
-                value={colMap.amountSign === 'split' ? '2' : '1'}
-                onChange={e => {
-                  if (e.target.value === '2') {
-                    setColMap(m => ({ ...m, amountSign: 'split', amountCol: '', creditCol: '' }))
-                  } else {
-                    setColMap(m => ({ ...m, amountSign: 'negative', creditCol: '' }))
-                  }
-                }}
-              >
-                <option value="1">1 column (debits + credits combined)</option>
-                <option value="2">2 columns (debits and credits separate)</option>
-              </select>
-            </div>
-
-            {/* Single amount column — show debits-are selector */}
-            {colMap.amountSign !== 'split' && (
-              <div className="fg">
-                <label>Debit amounts are…</label>
-                <select value={colMap.amountSign} onChange={e => setColMap(m => ({ ...m, amountSign: e.target.value }))}>
-                  <option value="negative">Negative  −50 or (50)</option>
-                  <option value="positive">Positive  50</option>
-                </select>
-              </div>
-            )}
-          </div>
-
-          {/* Two-column mode — separate debit and credit selectors */}
-          {colMap.amountSign === 'split' && (
-            <div className="fgrid" style={{ marginTop: '0' }}>
-              <div className="fg">
-                <label>Debits / Withdrawals column</label>
-                <select value={colMap.amountCol} onChange={e => setColMap(m => ({ ...m, amountCol: e.target.value }))}>
-                  <option value="">— Select —</option>
-                  {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-                </select>
-              </div>
-              <div className="fg">
-                <label>Credits / Deposits column</label>
-                <select value={colMap.creditCol} onChange={e => setColMap(m => ({ ...m, creditCol: e.target.value }))}>
-                  <option value="">— Select —</option>
-                  {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-                </select>
-              </div>
-            </div>
-          )}
+          <ColumnMapper headers={statement.headers} rows={statement.rows} colMap={colMap} onChange={setColMap} />
           <div className="btn-row" style={{ justifyContent: 'space-between' }}>
             <button className="btn btn-g" onClick={() => setStage('upload')}>← Back</button>
             <button className="btn btn-p" onClick={handleAddThisBank}>Add this bank →</button>

@@ -1,6 +1,8 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
+import { fetchAll } from '../lib/fetchAll'
+import { localDate } from '../lib/periods'
 import { detectCycle, suggestDueDay, usesDayOfMonth, patternKey, canonicalizeKeys, anchorDaysOf } from '../lib/cadence'
 
 /**
@@ -40,16 +42,19 @@ export function useIncomeDueDates(incomeItems, updateIncome, months = 12) {
 
     const since = new Date()
     since.setMonth(since.getMonth() - months)
-    const sinceStr = since.toISOString().slice(0, 10)
+    const sinceStr = localDate(since)
 
-    const { data } = await supabase
+    const { data } = await fetchAll(() => supabase
       .from('transactions')
       .select('matched_income_id, date, amount, description, ignored')
       .eq('user_id', user.id)
       .gte('date', sinceStr)
-      .order('date', { ascending: false })
+      .gt('amount', 0)
+      .eq('ignored', false)
+      .is('matched_expense_id', null) // a refund, not income
+      .order('date', { ascending: false }).order('id'))
 
-    const deposits = (data ?? []).filter(tx => !tx.ignored && tx.amount > 0)
+    const deposits = data ?? []
 
     // Income matching runs at import time against whatever income_items
     // existed then, so deposits that predate an item keep a null

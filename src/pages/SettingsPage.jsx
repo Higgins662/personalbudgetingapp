@@ -5,6 +5,8 @@ import { useAuth } from '../hooks/useAuth'
 import { useReset } from '../hooks/useReset'
 import { useUserPreferences } from '../hooks/useUserPreferences'
 import { toCSV, downloadZip } from '../lib/exportUtils'
+import { fetchAll } from '../lib/fetchAll'
+import { localDate } from '../lib/periods'
 import './SettingsPage.css'
 
 export default function SettingsPage() {
@@ -52,14 +54,18 @@ export default function SettingsPage() {
     setExporting(true); setExportErr(''); setExportDone(false)
     try {
       const [txRes, budgetRes, goalsRes, catsRes] = await Promise.all([
-        supabase.from('export_transactions').select('*'),
+        // Rows that tie on all of these are identical, so paging is safe.
+        fetchAll(() => supabase.from('export_transactions').select('*')
+          .order('date', { ascending: false }).order('bank_account').order('description')
+          .order('amount').order('matched_budget_item').order('category')
+          .order('applied').order('ignored').order('created_at')),
         supabase.from('export_budget').select('*'),
         supabase.from('export_goals').select('*'),
         supabase.from('export_categories').select('*'),
       ])
       const err = txRes.error || budgetRes.error || goalsRes.error || catsRes.error
       if (err) { setExportErr(err.message); setExporting(false); return }
-      const date = new Date().toISOString().split('T')[0]
+      const date = localDate()
       await downloadZip([
         { name: 'transactions.csv', content: toCSV(txRes.data) },
         { name: 'budget.csv',       content: toCSV(budgetRes.data) },

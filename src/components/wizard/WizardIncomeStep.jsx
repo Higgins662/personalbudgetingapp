@@ -11,7 +11,7 @@ export default function WizardIncomeStep({ transactions, selections, onChange })
     const credits = groupByPayee(transactions, 'credit')
     const tagged  = tagLikelyIncome(credits).map(g => ({
       ...g,
-      likelyTransfer: isTransferOrPayment(g.description),
+      likelyTransfer: isTransferOrPayment(g.description, g.total),
     }))
     setGroups(tagged)
 

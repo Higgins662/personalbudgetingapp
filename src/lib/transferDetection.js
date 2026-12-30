@@ -1,142 +1,55 @@
 /**
- * Transfer and payment detection.
+ * Spotting money that moves without being spent: paying a credit card, or
+ * moving funds between the user's own accounts. These are left out of the
+ * budget by default, so a wrong guess hides real spending — when in doubt,
+ * it is not a transfer.
  *
- * Identifies transactions that are almost certainly credit card payments,
- * loan payments, or inter-account transfers rather than real expenses.
- *
- * These should be excluded from budget calculations and surfaced for
- * user confirmation rather than silently discarded.
+ * How something was paid says nothing about what it was. "Autopay", "bill
+ * pay" and "online payment" appear on power bills and insurance as often as
+ * on card payments, so they only count together with a card issuer's name.
+ * Mortgage, car and student loan payments are real monthly costs, and
+ * Venmo/Zelle/PayPal are how spending arrives, so none of those count.
  */
 
-/**
- * Patterns that strongly indicate a transfer or payment transaction.
- * Each entry is a substring to search for in the normalized description.
- * All matching is case-insensitive.
- */
-// SCOPE: this list is only for credit card payments and transfers between
-// the user's own accounts — money that moves without being spent. P2P sends
-// (Venmo, Zelle, Apple Cash, Cash App) and payment rails (PayPal) are
-// deliberately NOT here: a Venmo send is real money leaving the budget, and
-// PayPal is how a Hulu or GoDaddy charge arrives, not what it is. Excluding
-// either would hide genuine spending.
-//
-// Match on the ISSUER or the transfer itself, never on the payment mechanism.
-// Bare rails ('internet payment', 'ach debit') look tempting but are worthless
-// as signals — measured against a real bank statement, 'internet payment'
-// matched 15 rows of which only 4 were in scope (it also catches PayPal, Venmo
-// and a local phone bill), and 'ach debit' caught two utility bills paid
-// by ACH. The issuer name is what actually distinguishes a card payment.
-const TRANSFER_PATTERNS = [
-  // Generic payment keywords
-  'payment thank you',
-  'autopay',
-  'auto pay',
-  'auto-pay',
-  'online payment',
-  'online pmt',
-  'online pmnt',
-  'bill payment',
-  'bill pay',
-  'epayment',
-  'e-payment',
-  'web payment',
-  'minimum payment',
-  'min payment',
-  // 'phone payment' was removed: matching is plain substring, so it fires on
-  // "TELE(PHONE PAYMENT)" and swept a city utility bill into the
-  // exclusion list. Paying a card by phone is rare enough not to be worth a
-  // rule that misfiles a real bill.
+const PAYMENT = /payment|pa?ymn?t\b|\bpmt|auto-?\s?pay|e-?pay|bill\s?pay|crcardpmt/i
 
-  // Credit card issuer patterns
-  'crcardpmt',             // Truist's prefix for a card payment
-  'credit crd',
-  'credit card payment',
-  'creditcard payment',
-  'cardmember serv',
-  'chase credit crd',
-  'chase card',
-  'citi payment',
-  'citi autopay',
-  'citi card',
-  'citibank payment',
-  'amex payment',
-  'american express payment',
-  'discover payment',
-  'bank of america card',
-  'boa card',
-  'capital one payment',
-  'crcardpmt capital one', // Truist writes 'CRCARDPMT CAPITAL ONE <ref>'
-  'barclays payment',
-  'synchrony payment',
-  'wells fargo card',
-  'us bank card',
-  'navy federal',          // common credit union transfers
-  'usaa payment',
-  'applecard',             // Apple Card (one word in GS Bank descriptions)
-  'apple card',
-  'gsbank',                // Goldman Sachs, the Apple Card issuer
+const CARD_ISSUER = new RegExp([
+  'chase', 'citi', 'amex', 'american express', 'discover', 'capital one', 'bank of america', '\\bboa\\b',
+  'barclay', 'synchrony', 'wells fargo', 'us bank', 'usaa', 'navy federal',
+  'apple\\s?card', 'gsbank', 'comenity', 'bread financial', 'elan',
+].join('|'), 'i')
 
-  // Transfer keywords — between the user's OWN accounts
-  'transfer to',
-  'transfer from',
-  'online transfer',
-  'acct transfer',
-  'account transfer',
-  'internal transfer',
-  'mobile transfer',
-  'mobile from',           // 'MOBILE FROM ****0000 - TRUIST ONLINE TRANSFER'
-  'mobile to',
+// Unmistakably about a card on their own.
+const CARD_WORDS = /crcardpmt|credit crd|credit\s?card (payment|pa?ymn?t|pmt|auto)|cardmember serv|apple\s?card|(chase|citi|boa|bank of america|wells fargo|us bank) card\b|(minimum|min) payment/i
 
-  // Loan / mortgage payments
-  'loan payment',
-  'mortgage payment',
-  'student loan',
-  'auto loan',
-  'car loan',
+// The same issuers also lend and insure. Those payments are spending.
+const NOT_A_CARD = /mortgage|\bmtg\b|loan|lending|lease|auto finance|carpay|insurance|\bins\b|premium|p\s?&\s?c|tuition/i
 
-  // Generic inter-account
-  'savings transfer',
-  'checking transfer',
-  'deposit transfer',
-]
+const OWN_TRANSFER = /\btransfer (to|from)\b|\b(online|acct|account|internal|mobile|savings|checking|deposit) transfer\b|(?<!t-)\bmobile (from|to)\b/i
+const PERSON_TO_PERSON = /zelle|venmo|cash\s?app|paypal|apple cash/i
+
+// How a card's own statement describes the payment it received.
+const PAYMENT_RECEIVED = /thank you|payment received|auto-?\s?pay|(online|web|mobile|internet|electronic|e-?|bill)\s?-?\s?(payment|pa?ymn?t|pmt|pay)\b/i
+
+/** A payment towards a credit card, seen from either side. */
+export function isCardPayment(description) {
+  const s = description ?? ''
+  if (NOT_A_CARD.test(s) || PERSON_TO_PERSON.test(s)) return false
+  return CARD_WORDS.test(s) || /payment.*thank you|payment received/i.test(s) || (CARD_ISSUER.test(s) && PAYMENT.test(s))
+}
 
 /**
- * Returns true if the description looks like a transfer or payment.
  * @param {string} description
+ * @param {number} [amount] — money in (positive) described as a payment is a
+ *   card statement recording that it was paid, even with no issuer named
  */
-export function isTransferOrPayment(description) {
-  if (!description) return false
-  const lower = description.toLowerCase()
-  return TRANSFER_PATTERNS.some(p => lower.includes(p))
+export function isTransferOrPayment(description, amount) {
+  const s = description ?? ''
+  if (isCardPayment(s)) return true
+  if (PERSON_TO_PERSON.test(s) || NOT_A_CARD.test(s)) return false
+  return OWN_TRANSFER.test(s) || (amount > 0 && PAYMENT_RECEIVED.test(s))
 }
 
-/**
- * Tag an array of transaction objects with `likelyTransfer: true`
- * where the description matches known transfer/payment patterns.
- *
- * @param {Array} transactions
- * @returns {Array} same transactions with likelyTransfer property added
- */
-export function tagTransfers(transactions) {
-  return transactions.map(tx => ({
-    ...tx,
-    likelyTransfer: isTransferOrPayment(tx.description),
-  }))
-}
-
-/**
- * Split an array of transactions into two groups:
- *   { transfers: [...], normal: [...] }
- */
-export function splitTransfers(transactions) {
-  const transfers = []
-  const normal    = []
-  for (const tx of transactions) {
-    if (tx.likelyTransfer || isTransferOrPayment(tx.description)) {
-      transfers.push(tx)
-    } else {
-      normal.push(tx)
-    }
-  }
-  return { transfers, normal }
-}
+/** Add `likelyTransfer` to each transaction. */
+export const tagTransfers = transactions =>
+  transactions.map(tx => ({ ...tx, likelyTransfer: isTransferOrPayment(tx.description, tx.amount) }))

@@ -7,7 +7,7 @@ vi.mock('../../src/lib/supabase', () => ({
   supabase: { from: (...a) => client.current.from(...a), rpc: (...a) => client.current.rpc(...a) },
 }))
 const { seedCategories, seedFromTransactions } = await import('../../src/lib/seed')
-const { parseCSV, getCSVHeaders, guessColMap, extractTransactions } = await import('../../src/lib/csvParser')
+const { readStatement, extractTransactions } = await import('../../src/lib/csvParser')
 
 const CSV = [
   'Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit',
@@ -20,8 +20,8 @@ async function setUp(db) {
   await signIn(db, USER)
   client.current = makeClient(db)
   const { catMap } = await seedCategories(USER)
-  const colMap = guessColMap(getCSVHeaders(CSV))
-  const transactions = extractTransactions(parseCSV(CSV), colMap, null)
+  const { rows, colMap } = readStatement(CSV)
+  const transactions = extractTransactions(rows, colMap, null)
     .map(t => ({ ...t, stagingBankId: 'bank-0', assignedCategoryId: t.amount < 0 ? catMap['Food & Groceries'] : null }))
   return seedFromTransactions(USER, {
     incomeRows:  [{ label: 'Income', budgeted: 0, actual: 0 }],
