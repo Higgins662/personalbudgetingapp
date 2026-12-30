@@ -81,6 +81,10 @@ describe('paychecks', () => {
     expect(plan.income).toEqual([{ label: 'Day job', budgeted: 2167 }]) // every two weeks
     expect(plan.transactions.map(t => t.income)).toEqual([0, 0, 0])
   })
+  it('a card recording its own payment is left out, not left over', () => {
+    const plan = buildPlan({ month: '2026-01-01', categories, accounts: [account('Card', ['2026-01-05', 'AUTOPAY PAYMENT - THANK YOU', 500], ['2026-01-06', 'MOBILE DEPOSIT', 50])] })
+    expect(plan.transactions.map(t => t.ignored)).toEqual([true, false])
+  })
   it('two sources given one name become one', () => {
     const two = [account('Checking', ...pay, ['2026-01-09', 'OTHER CO PAYROLL', 500])]
     const incomeSelections = Object.fromEntries(groupByPayee(two[0].transactions, 'credit').map(g => [g.key, { checked: true, label: 'Salary' }]))

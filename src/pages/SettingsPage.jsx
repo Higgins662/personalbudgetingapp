@@ -59,7 +59,9 @@ export default function SettingsPage() {
           .order('date', { ascending: false }).order('bank_account').order('description')
           .order('amount').order('matched_budget_item').order('category')
           .order('applied').order('ignored').order('created_at')),
-        supabase.from('export_budget').select('*'),
+        fetchAll(() => supabase.from('export_budget').select('*')
+          .order('period_start').order('period_type').order('type').order('label')
+          .order('category').order('budgeted').order('actual').order('note').order('enabled')),
         supabase.from('export_goals').select('*'),
         supabase.from('export_categories').select('*'),
       ])
@@ -169,9 +171,9 @@ export default function SettingsPage() {
           <div>
             <div className="settings-label">Merchant matching contributions</div>
             <div className="settings-sublabel">
-              When you assign a transaction to a category, an anonymized version of that
-              merchant → category pairing is shared with all users to improve automatic
-              matching. No personal data — amounts, dates, or account info — is included.
+              When you file a transaction, up to three words of the merchant's name and the
+              category you chose help suggest categories to other users. They never see who
+              chose what. Amounts, dates and full descriptions are never shared.
               See our <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
             </div>
           </div>

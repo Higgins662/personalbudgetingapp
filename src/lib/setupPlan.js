@@ -9,6 +9,7 @@
 import { normalizePattern } from './fuzzyMatch'
 import { depositKeys } from './transactionAnalysis'
 import { detectCycle, patternKey } from './cadence'
+import { isTransferOrPayment } from './transferDetection'
 import { DEFAULT_CATEGORIES, DEFAULT_INCOME } from './seedData'
 import { DEFAULT_GOALS } from './goalSeedData'
 
@@ -152,8 +153,10 @@ export function buildPlan({ month, accounts = [], categories = DEFAULT_CATEGORIE
         item:    t.category ? itemFor(t.payee, t.category) : null,
         income:  source === -1 ? null : source,
         source:  source === -1 ? null : 'income',
-        // Card payments and transfers are kept but never counted.
-        ignored: !!t.category?.is_system,
+        // Card payments and transfers are kept but never counted — including
+        // the card's own record of being paid, which nobody files by hand.
+        ignored: !!t.category?.is_system
+          || (t.amount > 0 && source === -1 && !t.category && isTransferOrPayment(t.description, t.amount)),
       }
     }),
     rules: Object.entries(rules).map(([pattern, item]) => ({ pattern, item })),
