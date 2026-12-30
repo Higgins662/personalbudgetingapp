@@ -193,7 +193,7 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
       if (error) setError(error.message)
     } else {
       // Monthly → yearly: dedicated annual item for this payee
-      const newItemId = await promoteToAnnual(tx, matchedItem.id)
+      const newItemId = await promoteToAnnual(tx)
       if (newItemId) learnRule(tx.description, newItemId)
       else setError('Could not convert to yearly')
     }
@@ -234,6 +234,9 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
     refreshAll()
     setApplying(false)
   }, [user, refreshAll])
+
+  // What "clear month" is about to delete — that month only, not everything.
+  const monthTx = transactions.filter(t => t.date?.slice(0, 7) === periods?.viewingMonth?.slice(0, 7))
 
   const totalFiltered = filtered.reduce((s, t) => s + (t.amount < 0 ? Math.abs(t.amount) : 0), 0)
 
@@ -509,8 +512,8 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
       {showClearModal && (
         <ClearMonthModal
           monthStart={periods?.viewingMonth ?? ''}
-          txCount={transactions.filter(t => !t.ignored).length}
-          totalAmount={transactions.filter(t => !t.ignored && t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0)}
+          txCount={monthTx.length}
+          totalAmount={monthTx.filter(t => !t.ignored && t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0)}
           clearing={clearingMonth}
           error={clearMonthError}
           onConfirm={() => clearMonth(periods?.viewingMonth)}

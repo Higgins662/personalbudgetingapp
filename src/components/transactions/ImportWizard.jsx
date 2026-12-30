@@ -270,10 +270,8 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     // Preview rows flagged yearly, keyed by the same signature insertTransactions
     // uses for dedup — lets us find each row's real (post-insert) id afterward.
     const sigOf = r => `${acctId ?? ''}|${r.date}|${r.amount}|${(r.description || '').trim().toUpperCase()}`
-    const yearlyMatchByPreviewSig = new Map()
-    for (const t of preview) {
-      if (!t._skip && t._yearly && t.matched_expense_id) yearlyMatchByPreviewSig.set(sigOf(t), t.matched_expense_id)
-    }
+    const yearlySigs = new Set(
+      preview.filter(t => !t._skip && t._yearly && t.matched_expense_id).map(sigOf))
 
     const normalToInsert = preview.filter(t => !t._skip)
       .map(({ suggested_category_name, suggested_hit_count, likelyTransfer, _yearly, ...t }) =>
@@ -290,13 +288,14 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     setSaving(false)
     if (error) { setError(error.message); return }
 
-    // Promote any transaction flagged yearly to its own dedicated annual item.
-    if (yearlyMatchByPreviewSig.size) {
-      const promotions = (insertedRows ?? [])
-        .map(row => [row, yearlyMatchByPreviewSig.get(sigOf(row))])
-        .filter(([, expenseItemId]) => expenseItemId)
-        .map(([row, expenseItemId]) => promoteToAnnual(row, expenseItemId))
-      if (promotions.length) await Promise.all(promotions)
+    // Give any transaction flagged yearly its own yearly item, and remember
+    // it so next year's charge goes straight there. One at a time: two
+    // charges from the same payee should share an item, not race for it.
+    for (const row of insertedRows ?? []) {
+      if (!yearlySigs.has(sigOf(row))) continue
+      const yearlyItemId = await promoteToAnnual(row)
+      if (yearlyItemId) learnRule(row.description, yearlyItemId)
+      else setError(`Couldn't track "${row.description}" as yearly. It was imported under its monthly category instead.`)
     }
 
     // Contribute every matched transaction to the global payee pattern pool.
