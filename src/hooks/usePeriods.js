@@ -197,6 +197,7 @@ export function usePeriods() {
 
   return {
     loading, error, rolling,
+    availableMonths, availableYears,
     currentMonthPeriod, currentYearPeriod,
     viewingMonth, viewingYear,
     setViewingMonth, setViewingYear,

@@ -47,3 +47,16 @@ export function computeTotals({ income, monthly, annual, annualForMonth, categor
     disabledAnnual:  disabled(annualForMonth),
   }
 }
+
+/**
+ * How much of a budget is used. `pct` is the true figure (180 when 80% over);
+ * `barWidth` is what fits in a progress bar. pct is null with no budget set.
+ */
+export function budgetUse(actual, budgeted) {
+  const pct = budgeted > 0 ? Math.round((actual / budgeted) * 100) : null
+  return {
+    pct,
+    over: actual > budgeted,
+    barWidth: pct === null ? (actual > 0 ? 100 : 0) : Math.min(100, Math.max(0, pct)),
+  }
+}

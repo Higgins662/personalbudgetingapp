@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { fmt } from '../lib/format'
+import { budgetUse } from '../lib/budgetTotals'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../hooks/useAuth'
 import { MonthSelector } from '../components/ui/PeriodSelector'
@@ -83,8 +84,7 @@ export default function Dashboard({ budget, goalsHook, periods, onTabChange }) {
     const rows = allExpenses.filter(e => e.category_id === cat.id)
     const bud  = rows.reduce((s, r) => s + (r.budgeted || 0), 0)
     const act  = rows.reduce((s, r) => s + (r.actual   || 0), 0)
-    const pct  = bud > 0 ? Math.min(100, Math.round((act / bud) * 100)) : 0
-    return { ...cat, bud, act, pct }
+    return { ...cat, bud, act, ...budgetUse(act, bud) }
   }).filter(c => c.bud > 0 || c.act > 0)
 
   // ── Month-over-month deltas per category (monthly items only, apples-to-apples) ──
@@ -290,18 +290,18 @@ export default function Dashboard({ budget, goalsHook, periods, onTabChange }) {
                   <span className="cat-dot" style={{ background: cat.color }} />
                   <span className="cat-name">{cat.name}</span>
                   <span className="cat-amounts mono">
-                    <span style={{ color: cat.pct > 100 ? 'var(--red)' : 'var(--ink2)' }}>{fmt(cat.act)}</span>
+                    <span style={{ color: cat.over ? 'var(--red)' : 'var(--ink2)' }}>{fmt(cat.act)}</span>
                     <span style={{ color: 'var(--ink3)' }}> / {fmt(cat.bud)}</span>
                   </span>
                 </div>
                 <div className="prog-bar">
                   <div className="prog-fill" style={{
-                    width: `${cat.pct}%`,
-                    background: cat.pct > 100 ? 'var(--red)' : cat.color,
+                    width: `${cat.barWidth}%`,
+                    background: cat.over ? 'var(--red)' : cat.color,
                   }} />
                 </div>
-                <div className="cat-pct" style={{ color: cat.pct > 100 ? 'var(--red)' : 'var(--ink3)' }}>
-                  {cat.pct}% of budget
+                <div className="cat-pct" style={{ color: cat.over ? 'var(--red)' : 'var(--ink3)' }}>
+                  {cat.pct === null ? 'No budget set' : `${cat.pct}% of budget`}
                   {hasPrevData && catDeltas[cat.id] !== undefined && Math.abs(catDeltas[cat.id]) >= 1 && (
                     <span className={`cat-delta ${catDeltas[cat.id] > 0 ? 'up' : 'down'}`}>
                       {catDeltas[cat.id] > 0 ? '↑' : '↓'} {fmt(Math.abs(catDeltas[cat.id]))} vs {prevMonthLabel}
@@ -374,10 +374,10 @@ function SummaryCard({ label, budgeted, actual, color, flip = false, signed = fa
     <div className="scard">
       <div className="slabel">{label}</div>
       <div className="sval" style={{ color }}>
-        {signed && actual > 0 ? '+' : ''}{fmt(actual)}
+        {fmt(actual, { sign: signed })}
       </div>
       <div className="ssub">
-        Budget: {signed && budgeted > 0 ? '+' : ''}{fmt(budgeted)}
+        Budget: {fmt(budgeted, { sign: signed })}
         {!signed && (
           <span style={{ marginLeft: '.5rem', color: flip
             ? (actual <= budgeted ? 'var(--green)' : 'var(--red)')
