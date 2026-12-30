@@ -15,7 +15,7 @@ function buildDisabledNotice(disabledIncome, disabledMonthly, disabledAnnual) {
 }
 
 export default function Dashboard({ budget, goalsHook, periods, onTabChange }) {
-  const { totals, categories, monthly, annual, loading } = budget
+  const { totals, categories, monthly, annualForMonth: annual, loading } = budget
   const { user } = useAuth()
 
   // ── Previous month's actuals (for Month in Review + MoM deltas) ──────────
