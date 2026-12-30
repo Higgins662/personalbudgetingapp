@@ -284,7 +284,7 @@ export default function CalendarPage({ budget, periods, onTabChange }) {
             {isCurrentMonth ? 'Net Remaining' : 'Net This Month'}
           </div>
           <div className="sval" style={{ color: summary.net >= 0 ? 'var(--green)' : 'var(--red)' }}>
-            {summary.net >= 0 ? '+' : ''}{fmt(summary.net)}
+            {fmt(summary.net, { sign: true })}
           </div>
           <div className="ssub">income minus what's due</div>
         </div>

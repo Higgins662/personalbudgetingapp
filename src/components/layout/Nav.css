@@ -31,6 +31,7 @@
 .nav-tab {
   padding: .5rem 1rem;
   color: #8fa8c0;
+  font-family: var(--font-body);
   font-size: .85rem;
   font-weight: 500;
   cursor: pointer;
@@ -281,7 +282,13 @@
 }
 
 /* ── Responsive breakpoints ── */
-@media (max-width: 768px) {
+/* Nine tabs need about 1260px. Tighten them for smaller laptops, and below
+   that use the menu: a tab scrolled out of sight may as well not exist. */
+@media (max-width: 1280px) {
+  .nav-tab { padding: .5rem .55rem; font-size: .8rem; }
+}
+
+@media (max-width: 1120px) {
   /* Hide desktop tabs and avatar on mobile */
   .nav-tabs  { display: none; }
   .nav-user  { display: none; }
@@ -289,7 +296,7 @@
   .nav-hamburger { display: flex; }
 }
 
-@media (min-width: 769px) {
+@media (min-width: 1121px) {
   /* Hide drawer elements on desktop */
   .nav-hamburger { display: none; }
   .drawer        { display: none; }

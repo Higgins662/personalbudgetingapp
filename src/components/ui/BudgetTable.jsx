@@ -211,7 +211,7 @@ export default function BudgetTable({
                   </td>
                   <td className="r">
                     <span className={`mono ${diff >= 0 ? 'v-green' : 'v-red'}`}>
-                      {diff >= 0 ? '+' : ''}{fmt(diff)}
+                      {fmt(diff, { sign: true })}
                     </span>
                   </td>
                   {showNote && (
@@ -252,7 +252,7 @@ export default function BudgetTable({
                   const totalDiff = isIncome ? totalActual - totalBudgeted : totalBudgeted - totalActual
                   return (
                     <span className={totalDiff >= 0 ? 'v-green' : 'v-red'}>
-                      {totalDiff >= 0 ? '+' : ''}{fmt(totalDiff)}
+                      {fmt(totalDiff, { sign: true })}
                     </span>
                   )
                 })()}
@@ -410,7 +410,7 @@ function MobileRow({ row, diff, enabled, categories, bankAccounts, showCategory,
         <div className="mob-row-right">
           <span className="mono" style={{ fontSize: '.85rem' }}>{fmt(row.actual || 0)}</span>
           <span className={`mob-diff mono ${diff >= 0 ? 'v-green' : 'v-red'}`}>
-            {diff >= 0 ? '+' : ''}{fmt(diff)}
+            {fmt(diff, { sign: true })}
           </span>
           <span className="mob-chevron">{expanded ? '▲' : '▼'}</span>
         </div>
