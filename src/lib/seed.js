@@ -136,6 +136,7 @@ export async function seedFromTransactions(userId, {
         col_desc:    bank.colMap.descCol,
         col_amount:  bank.colMap.amountCol,
         amount_sign: bank.colMap.amountSign,
+        col_credit:  bank.colMap.creditCol || null,
       })
       .select().single()
     if (error) return { error }

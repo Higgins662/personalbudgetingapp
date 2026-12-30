@@ -137,8 +137,9 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
       const rows    = parseCSV(text)
       setCsvHeaders(headers); setCsvRows(rows)
       const acct = bankAccounts.find(b => b.id === selAcct)
-      if (!creatingNew && acct?.col_date) {
-        // Restore remembered column mapping for this bank account
+      const remembered = [acct?.col_date, acct?.col_desc, acct?.col_amount]
+      if (!creatingNew && acct?.col_date && remembered.every(c => headers.includes(c))) {
+        // Restore the remembered layout, unless the bank has changed its file
         setColMap({
           dateCol:    acct.col_date,
           descCol:    acct.col_desc,
@@ -252,12 +253,19 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   async function handleSave() {
     setSaving(true); setError('')
     let acctId = selAcct
+    const layout = {
+      col_date: colMap.dateCol, col_desc: colMap.descCol, col_amount: colMap.amountCol,
+      amount_sign: colMap.amountSign, col_credit: colMap.creditCol || null,
+    }
     if (creatingNew) {
-      const { data, error } = await addBankAccount({ name: newAcctName.trim(), col_date: colMap.dateCol, col_desc: colMap.descCol, col_amount: colMap.amountCol, amount_sign: colMap.amountSign, col_credit: colMap.creditCol || null })
+      const { data, error } = await addBankAccount({ name: newAcctName.trim(), ...layout })
       if (error) { setError(error.message); setSaving(false); return }
       acctId = data.id
     } else {
-      await updateBankAccount(acctId, { col_date: colMap.dateCol, col_desc: colMap.descCol, col_amount: colMap.amountCol, amount_sign: colMap.amountSign })
+      // Stop here if the layout can't be saved — carrying on would import
+      // now and then ask for the same columns again next month.
+      const { error } = await updateBankAccount(acctId, layout)
+      if (error) { setError(error.message); setSaving(false); return }
     }
     // Preview rows flagged yearly, keyed by the same signature insertTransactions
     // uses for dedup — lets us find each row's real (post-insert) id afterward.
