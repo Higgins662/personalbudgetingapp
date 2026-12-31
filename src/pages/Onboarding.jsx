@@ -348,7 +348,7 @@ export default function Onboarding() {
                 </div>
                 <div className="wiz-scard">
                   <div className="wiz-scard-val" style={{ color: 'var(--green)' }}>
-                    {Object.values(incomeSelections).filter(s => s.checked).length}
+                    {suggestBudget(choices).income.length}
                   </div>
                   <div className="wiz-scard-lbl">Income Sources</div>
                 </div>

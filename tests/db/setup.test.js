@@ -17,7 +17,7 @@ const plan = buildPlan({
   ],
   assignments: { GROCER: id('Food & Groceries'), 'HIVE SHOP': 'mine', CLUB: id('Subscriptions/Memberships'), 'CARD CO AUTOPAY': id('Transfers & Payments') },
   yearlyKeys: new Set(['CLUB']),
-  incomeSelections: { 'ACME CORP PAYROLL': { checked: true, label: 'Day job' } },
+  incomeSelections: { 'ACME CORP PAYROLL': { checked: true } },
 })
 
 async function start({ migrate = true } = {}) {
@@ -38,7 +38,7 @@ describe('saving a first budget', () => {
       'monthly 2026-05-01 Food & Groceries': 100,
       'monthly 2026-06-01 Food & Groceries': 35, // 45 less a 10 refund
       'monthly 2026-06-01 Beekeeping': 60,
-      'monthly 2026-06-01 Day job': 4000,
+      'monthly 2026-06-01 Direct Deposit Checking': 4000,
       'yearly 2026-01-01 CLUB': 240,
     })
     const { rows } = await db.query(`SELECT description, ignored, applied FROM transactions WHERE NOT applied ORDER BY date`)
@@ -65,7 +65,7 @@ describe('saving a first budget', () => {
     const { rows } = await db.query(`SELECT coalesce(e.label, i.label) AS k, pi.budgeted::float AS v FROM period_items pi
       JOIN budget_periods bp ON bp.id = pi.period_id AND bp.period_type = 'monthly' AND bp.period_start = '2026-06-01'
       LEFT JOIN expense_items e ON e.id = pi.item_id LEFT JOIN income_items i ON i.id = pi.item_id WHERE pi.budgeted <> 0 ORDER BY 1`)
-    expect(Object.fromEntries(rows.map(r => [r.k, r.v]))).toEqual({ Beekeeping: 60, 'Day job': 4000, 'Food & Groceries': 135 })
+    expect(Object.fromEntries(rows.map(r => [r.k, r.v]))).toEqual({ Beekeeping: 60, 'Direct Deposit Checking': 4000, 'Food & Groceries': 135 })
   })
   it('leaves nothing behind when it fails, and works on the next try', async () => {
     const db = await start()

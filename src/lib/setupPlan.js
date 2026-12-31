@@ -10,6 +10,7 @@ import { normalizePattern } from './fuzzyMatch'
 import { depositKeys } from './transactionAnalysis'
 import { detectCycle, patternKey } from './cadence'
 import { isTransferOrPayment } from './transferDetection'
+import { incomeLineName } from './incomeMatch'
 import { DEFAULT_CATEGORIES, DEFAULT_INCOME } from './seedData'
 import { DEFAULT_GOALS } from './goalSeedData'
 
@@ -58,7 +59,7 @@ function perMonth(transactions, history) {
  *   accounts     — [{ name, colMap, transactions }]
  *   assignments  — { [payee pattern]: categoryId }
  *   yearlyKeys   — Set of payee patterns that are yearly costs
- *   incomeSelections — { [deposit key]: { checked, label } }
+ *   incomeSelections — { [deposit key]: { checked } }
  *   categories   — [{ id, name, is_system, ... }]
  *   savingsPct   — 0–50
  *   budgetOverrides — { [categoryId]: amount }
@@ -101,18 +102,13 @@ export function suggestBudget({
     return [{ payee, label: own[0].description, category: own[0].category, budget: Math.max(0, Math.round(cost)) }]
   })
 
-  // Sources the user gave the same name are one source.
-  const sources = {}
-  for (const [key, { checked, label }] of Object.entries(incomeSelections)) {
-    if (!checked) continue
-    const name = (label ?? '').trim() || 'Income'
-    const own  = transactions.filter(t => t.income === key)
-    const s    = (sources[name.toLowerCase()] ??= { label: name, keys: [], actual: 0 })
-    s.keys.push(key)
-    s.actual += perMonth(own, history)
-  }
+  // One income line per bank: its total for the month, whoever paid it.
+  const income = accounts.flatMap((a, account) => {
+    const own = transactions.filter(t => t.income && t.account === account)
+    return own.length ? [{ label: incomeLineName(a.name), account, actual: perMonth(own, history) }] : []
+  })
 
-  return { transactions, months: history.map(h => h.months), spending, yearly, income: Object.values(sources) }
+  return { transactions, months: history.map(h => h.months), spending, yearly, income }
 }
 
 /** Everything to save, in the shape create_budget() takes. */
@@ -142,12 +138,12 @@ export function buildPlan({ month, accounts = [], categories = DEFAULT_CATEGORIE
       col_credit: m.creditCol || null, amount_sign: m.amountSign,
     })),
     income: income.length
-      ? income.map(s => ({ label: s.label, budgeted: Math.round(s.actual) }))
+      ? income.map(s => ({ label: s.label, account: s.account, budgeted: Math.round(s.actual) }))
       : accounts.length ? [{ label: 'Income', budgeted: 0 }] : DEFAULT_INCOME,
     items,
     goals: DEFAULT_GOALS,
     transactions: transactions.map(t => {
-      const source = income.findIndex(s => s.keys.includes(t.income))
+      const source = t.income ? income.findIndex(s => s.account === t.account) : -1
       return {
         account: t.account, date: t.date, description: t.description, amount: t.amount,
         item:    t.category ? itemFor(t.payee, t.category) : null,

@@ -19,19 +19,10 @@ function ordinal(n) {
   }
 }
 
-/** Most recent matched, non-ignored transaction's day-of-month for this
- *  item — used as a suggested (never auto-saved) due day default.
- *
- *  Expenses link through matched_expense_id and income through
- *  matched_income_id, so both are checked: this component renders the due
- *  column for annual expenses (AnnualPage) and income sources (IncomePage)
- *  alike, and testing only the expense FK left income with no suggestion. */
+/** Day of the item's latest charge — offered as a due day, never saved unasked. */
 function suggestedDueDay(itemId, transactions) {
-  const matches = (transactions ?? []).filter(t =>
-    !t.ignored && (t.matched_expense_id === itemId || t.matched_income_id === itemId))
-  if (!matches.length) return null
-  const latest = matches.reduce((a, b) => (a.date > b.date ? a : b))
-  return new Date(latest.date + 'T12:00:00').getDate()
+  const dates = (transactions ?? []).filter(t => !t.ignored && t.matched_expense_id === itemId).map(t => t.date).sort()
+  return dates.length ? Number(dates.at(-1).slice(8, 10)) : null
 }
 
 export default function BudgetTable({
@@ -47,7 +38,6 @@ export default function BudgetTable({
   showLabel = true,
   showPaymentMethod = false,
   showFrequency = false,
-  showDueDay = false,
   showDueMonth = false,
   paymentMethodLabel = 'Payment Method',
   showNote = true,
@@ -85,7 +75,7 @@ export default function BudgetTable({
     + (showLabel ? 1 : 0)
     + (showCategory ? 1 : 0)
     + (showPaymentMethod ? 1 : 0)
-    + (showDueDay || showDueMonth ? 1 : 0)
+    + (showDueMonth ? 1 : 0)
     + (showNote ? 1 : 0)
     + 2 // toggle + delete
 
@@ -100,7 +90,7 @@ export default function BudgetTable({
               {showLabel && <th style={{ width: '28%' }}>Description</th>}
               {showCategory && <th>Category</th>}
               {showPaymentMethod && <th>{paymentMethodLabel}</th>}
-              {(showDueDay || showDueMonth) && <th>Due</th>}
+              {showDueMonth && <th>Due</th>}
               <th className="r">Budgeted</th>
               <th className="r">Actual</th>
               <th className="r">Difference</th>
@@ -121,7 +111,7 @@ export default function BudgetTable({
               const diff = isIncome
                 ? (row.actual || 0) - (row.budgeted || 0)
                 : (row.budgeted || 0) - (row.actual || 0)
-              const dueSuggestion = (showDueDay || showDueMonth) && !row.due_day
+              const dueSuggestion = showDueMonth && !row.due_day
                 ? suggestedDueDay(row.id, transactions)
                 : null
               return (
@@ -162,21 +152,19 @@ export default function BudgetTable({
                       />
                     </td>
                   )}
-                  {(showDueDay || showDueMonth) && (
+                  {showDueMonth && (
                     <td>
                       <div className="due-cell">
-                        {showDueMonth && (
-                          <select
-                            className="cell-select due-month-select"
-                            value={row.due_month ?? ''}
-                            onChange={e => onUpdate(row.id, 'due_month', e.target.value ? parseInt(e.target.value, 10) : null)}
-                          >
-                            <option value="">Month</option>
-                            {MONTH_NAMES.map((m, i) => (
-                              <option key={m} value={i + 1}>{m}</option>
-                            ))}
-                          </select>
-                        )}
+                        <select
+                          className="cell-select due-month-select"
+                          value={row.due_month ?? ''}
+                          onChange={e => onUpdate(row.id, 'due_month', e.target.value ? parseInt(e.target.value, 10) : null)}
+                        >
+                          <option value="">Month</option>
+                          {MONTH_NAMES.map((m, i) => (
+                            <option key={m} value={i + 1}>{m}</option>
+                          ))}
+                        </select>
                         <EditableCell
                           type="day"
                           value={row.due_day ?? null}
@@ -244,7 +232,7 @@ export default function BudgetTable({
                 )}
               </td>
               {showPaymentMethod && <td />}
-              {(showDueDay || showDueMonth) && <td />}
+              {showDueMonth && <td />}
               <td className="r">{fmt(totalBudgeted)}</td>
               <td className="r">{fmt(totalActual)}</td>
               <td className="r">
@@ -288,7 +276,6 @@ export default function BudgetTable({
               readOnlyCategory={readOnlyCategory}
               showPaymentMethod={showPaymentMethod}
               showFrequency={showFrequency}
-              showDueDay={showDueDay}
               showDueMonth={showDueMonth}
               transactions={transactions}
               paymentMethodLabel={paymentMethodLabel}
@@ -392,7 +379,7 @@ function RowToggle({ enabled, onChange }) {
 }
 
 function MobileRow({ row, diff, enabled, categories, bankAccounts, showCategory,
-                     readOnlyCategory, showPaymentMethod, showFrequency, showDueDay, showDueMonth,
+                     readOnlyCategory, showPaymentMethod, showFrequency, showDueMonth,
                      transactions, paymentMethodLabel, onUpdate, onDelete }) {
   const [expanded, setExpanded] = useState(false)
   const cat  = categories.find(c => c.id === row.category_id)
@@ -448,24 +435,22 @@ function MobileRow({ row, diff, enabled, categories, bankAccounts, showCategory,
               </button>
             </div>
           )}
-          {(showDueDay || showDueMonth) && (() => {
+          {showDueMonth && (() => {
             const dueSuggestion = !row.due_day ? suggestedDueDay(row.id, transactions) : null
             return (
               <div className="mob-detail-row">
                 <span>Due date</span>
                 <div className="due-cell">
-                  {showDueMonth && (
-                    <select
-                      className="cell-select due-month-select"
-                      value={row.due_month ?? ''}
-                      onChange={e => onUpdate(row.id, 'due_month', e.target.value ? parseInt(e.target.value, 10) : null)}
-                    >
-                      <option value="">Month</option>
-                      {MONTH_NAMES.map((m, i) => (
-                        <option key={m} value={i + 1}>{m}</option>
-                      ))}
-                    </select>
-                  )}
+                  <select
+                    className="cell-select due-month-select"
+                    value={row.due_month ?? ''}
+                    onChange={e => onUpdate(row.id, 'due_month', e.target.value ? parseInt(e.target.value, 10) : null)}
+                  >
+                    <option value="">Month</option>
+                    {MONTH_NAMES.map((m, i) => (
+                      <option key={m} value={i + 1}>{m}</option>
+                    ))}
+                  </select>
                   <EditableCell
                     type="day"
                     value={row.due_day ?? null}

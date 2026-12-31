@@ -9,6 +9,7 @@ import { normalizePattern } from '../lib/fuzzyMatch'
 import { promoteToAnnual, demoteAnnualItem } from '../lib/annualConversion'
 import GroupedExpenseSelect from '../components/ui/GroupedExpenseSelect'
 import IncomeSelect, { refundTargets } from '../components/ui/IncomeSelect'
+import { incomeLinesFor, incomeLineName } from '../lib/incomeMatch'
 import ImportWizard from '../components/transactions/ImportWizard'
 import ClearMonthModal from '../components/ui/ClearMonthModal'
 import './TransactionsPage.css'
@@ -186,7 +187,7 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
   }, [user, takeOff, refreshAll])
 
   const handleCreateIncome = useCallback(async (tx, label) => {
-    const { error, data } = await addIncome({ label })
+    const { error, data } = await addIncome({ label, bank_account_id: tx.bank_account_id })
     if (error || !data) return null
     await handleReassignIncome(tx, data.id)
     return data.id
@@ -408,7 +409,8 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
                           <span className="spinner" style={{ width: 14, height: 14 }} />
                         ) : (
                           <IncomeSelect
-                            incomeItems={income}
+                            incomeItems={incomeLinesFor(income, tx.bank_account_id, tx.matched_income_id)}
+                            suggestedName={incomeLineName(acct?.name ?? '')}
                             refundTargets={refunds}
                             value={tx.matched_income_id ?? tx.matched_expense_id ?? ''}
                             onSelectRefund={id => handleReassign(tx, id)}

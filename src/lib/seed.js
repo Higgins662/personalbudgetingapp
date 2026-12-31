@@ -4,7 +4,18 @@ import { DEFAULT_GOALS } from './goalSeedData'
 /** Save a first budget from buildPlan(). All of it is saved, or none. */
 export async function createBudget(userId, plan) {
   const { error } = await supabase.rpc('create_budget', { p_user_id: userId, p_plan: plan })
+  if (!error) await linkIncomeToBanks(userId, plan)
   return { error }
+}
+
+/** Tie each income line to its bank. Not worth failing setup over: a line
+ *  without one is tied the next time that bank's statement is imported. */
+async function linkIncomeToBanks(userId, plan) {
+  const { data: banks } = await supabase.from('bank_accounts').select('id, name').eq('user_id', userId)
+  for (const { label, account } of plan.income) {
+    const bank = banks?.find(b => b.name === plan.accounts[account]?.name)
+    if (bank) await supabase.from('income_items').update({ bank_account_id: bank.id }).eq('user_id', userId).eq('label', label)
+  }
 }
 
 /** Insert the 5 sample savings goals. */

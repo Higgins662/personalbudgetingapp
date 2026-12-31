@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { monthsCovered, suggestBudget, buildPlan } from '../src/lib/setupPlan'
 import { groupByPayee, tagLikelyIncome } from '../src/lib/transactionAnalysis'
-import { matchIncome } from '../src/lib/incomeMatch'
+import { matchIncome, incomeLinesFor } from '../src/lib/incomeMatch'
 import { overspend } from '../src/lib/budgetTotals'
 
 const colMap = { dateCol: 'Date', descCol: 'Description', amountCol: 'Amount', creditCol: '', amountSign: 'negative' }
@@ -28,7 +28,7 @@ describe('suggested budget', () => {
   it('counts bills and pay by how often they come, not by days between them', () => {
     const accounts = [account('Checking', ['2026-11-02', 'LANDLORD', -1500], ['2026-12-02', 'LANDLORD', -1500], ['2026-12-18', 'GROCER', -94],
       ['2026-11-06', 'ACME PAYROLL', 2000], ['2026-11-20', 'ACME PAYROLL', 2000], ['2026-12-04', 'ACME PAYROLL', 2000], ['2026-12-18', 'ACME PAYROLL', 2000])]
-    const s = suggestBudget({ accounts, categories, assignments: { LANDLORD: 'rent', GROCER: 'food' }, incomeSelections: { 'ACME PAYROLL': { checked: true, label: 'Pay' } } })
+    const s = suggestBudget({ accounts, categories, assignments: { LANDLORD: 'rent', GROCER: 'food' }, incomeSelections: { 'ACME PAYROLL': { checked: true } } })
     expect(byName(s)['Mortgage/Rent']).toBe(1500) // 3000 over 47 days would be 1943
     expect(Math.round(s.income[0].actual)).toBe(4333) // 26 paychecks a year
     expect(byName(s)['Food & Groceries']).toBe(61)
@@ -76,31 +76,51 @@ describe('paychecks', () => {
   it('are one source, however the bank numbers them', () => {
     expect(group).toMatchObject({ count: 3, likelyIncome: true })
   })
-  it('stay linked when the source is renamed', () => {
-    const plan = buildPlan({ month: '2026-01-01', accounts, categories, incomeSelections: { [group.key]: { checked: true, label: 'Day job' } } })
-    expect(plan.income).toEqual([{ label: 'Day job', budgeted: 2167 }]) // every two weeks
+  it('add up on one line for their bank', () => {
+    const plan = buildPlan({ month: '2026-01-01', accounts, categories, incomeSelections: { [group.key]: { checked: true } } })
+    expect(plan.income).toEqual([{ label: 'Direct Deposit Checking', account: 0, budgeted: 2167 }]) // every two weeks
     expect(plan.transactions.map(t => t.income)).toEqual([0, 0, 0])
   })
   it('a card recording its own payment is left out, not left over', () => {
     const plan = buildPlan({ month: '2026-01-01', categories, accounts: [account('Card', ['2026-01-05', 'AUTOPAY PAYMENT - THANK YOU', 500], ['2026-01-06', 'MOBILE DEPOSIT', 50])] })
     expect(plan.transactions.map(t => t.ignored)).toEqual([true, false])
   })
-  it('two sources given one name become one', () => {
-    const two = [account('Checking', ...pay, ['2026-01-09', 'OTHER CO PAYROLL', 500])]
-    const incomeSelections = Object.fromEntries(groupByPayee(two[0].transactions, 'credit').map(g => [g.key, { checked: true, label: 'Salary' }]))
-    expect(buildPlan({ month: '2026-01-01', accounts: two, categories, incomeSelections }).income).toEqual([{ label: 'Salary', budgeted: 2667 }])
+  it('two employers paying into one bank make one line, and each bank has its own', () => {
+    const banks = [account('Checking', ...pay, ['2026-01-09', 'OTHER CO PAYROLL', 500]), account('Savings', ['2026-01-09', 'OTHER CO PAYROLL', 200])]
+    const incomeSelections = Object.fromEntries(groupByPayee(banks.flatMap(b => b.transactions), 'credit').map(g => [g.key, { checked: true }]))
+    const plan = buildPlan({ month: '2026-01-01', accounts: banks, categories, incomeSelections })
+    expect(plan.income).toEqual([
+      { label: 'Direct Deposit Checking', account: 0, budgeted: 2667 }, { label: 'Direct Deposit Savings', account: 1, budgeted: 200 }])
+    expect(plan.transactions.map(t => t.income)).toEqual([0, 0, 0, 0, 1])
   })
   it('a shop’s refunds are not guessed to be income', () => {
     const tx = account('Card', ['2026-01-02', 'SHOE SHOP', -900], ['2026-01-03', 'SHOE SHOP', 600]).transactions
     expect(tagLikelyIncome(groupByPayee(tx, 'credit'), tx)[0].likelyIncome).toBe(false)
   })
-  it('next month’s import recognises them from last month', () => {
-    const sources = [{ id: 'i1', label: 'Day job' }, { id: 'i2', label: 'Rental' }]
-    const saved = [{ description: 'ACME CORP PAYROLL 100003', amount: 1000, matched_income_id: 'i1' }]
-    const [a, b, c] = matchIncome([
-      { description: 'ACME CORP PAYROLL 100004', amount: 1000 }, { description: 'MOBILE DEPOSIT', amount: 50 }, { description: 'GROCER', amount: -5 },
-    ], sources, saved)
-    expect([a.matched_income_id, b.matched_income_id, c.matched_income_id]).toEqual(['i1', undefined, undefined])
+})
+
+describe('importing a statement', () => {
+  const income = [{ id: 'truist', label: 'Direct Deposit A', bank_account_id: 'A' }, { id: 'wells', label: 'Direct Deposit B', bank_account_id: 'B' }]
+  const rows   = [['ACME CORP PAYROLL 100004', 1000], ['SIDE GIG DIRECT DEP', 200], ['MOBILE DEPOSIT', 50], ['GROCER', -5]].map(([description, amount]) => ({ description, amount }))
+  const lineOf = (...args) => matchIncome(rows, ...args).map(t => t.matched_income_id)
+
+  it('adds all of a bank’s pay to that bank’s line', () => {
+    expect(lineOf(income, [], 'A')).toEqual(['truist', 'truist', undefined, undefined])
+    expect(lineOf(income, [], 'B')).toEqual(['wells', 'wells', undefined, undefined])
+  })
+  it('follows the bank even if the same employer used to pay into another', () => {
+    expect(lineOf(income, [{ description: 'ACME CORP PAYROLL 100003', amount: 1000, matched_income_id: 'truist' }], 'B')[0]).toBe('wells')
+  })
+  it('counts a kind of deposit that was counted before, whatever it’s called', () => {
+    expect(lineOf(income, [{ description: 'MOBILE DEPOSIT', amount: 70, matched_income_id: 'truist' }], 'A')[2]).toBe('truist')
+  })
+  it('never adds a new bank’s pay to another bank’s line', () => {
+    expect(lineOf(income, [], null)).toEqual([undefined, undefined, undefined, undefined])
+    expect(lineOf([...income, { id: 'new', label: 'Direct Deposit C' }], [], null)).toEqual(['new', 'new', undefined, undefined])
+  })
+  it('offers only the bank’s own line, plus wherever the row already is', () => {
+    expect(incomeLinesFor(income, 'A').map(i => i.id)).toEqual(['truist'])
+    expect(incomeLinesFor(income, 'A', 'wells').map(i => i.id)).toEqual(['truist', 'wells'])
   })
 })
 

@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo, useEffect } from 'react'
 import { readStatement, layoutFor, mappingProblem, extractTransactions, signature } from '../../lib/csvParser'
 import { autoMatch } from '../../lib/fuzzyMatch'
-import { matchIncome } from '../../lib/incomeMatch'
+import { matchIncome, incomeLinesFor, incomeLineName } from '../../lib/incomeMatch'
 import { fmt } from '../../lib/format'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
@@ -27,7 +27,7 @@ const isResolved = tx => !!tx.matched_expense_id
 const needsAttention = tx => !tx._skip && !isResolved(tx)
 
 export default function ImportWizard({ budget, transactions: txHook, periods, onClose }) {
-  const { monthly, annual, income, categories, addIncome, ensureTransferItem,
+  const { monthly, annual, income, categories, addIncome, updateIncome, ensureTransferItem,
           loading: budgetLoading, reload: reloadBudget } = budget
   const { bankAccounts, transactions, insertTransactions, updateBankAccount, addBankAccount,
           loading: txLoading, reload: reloadTx } = txHook
@@ -55,6 +55,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
 
   const allExpenses = [...monthly, ...annual]
   const refunds     = refundTargets(allExpenses, categories)
+  const bankId      = creatingNew ? null : selAcct // no id until a new bank is saved
 
   // Make sure the Transfers & Payments budget item exists before the user
   // reaches the preview, so it's offerable in the assign dropdown. It's
@@ -138,7 +139,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     // failure just means no 'Others categorize this as ...' hints.
     const globalSuggestions = await suggestCategories(txNormal.map(t => t.description))
     const matchedExpenses = autoMatch(txNormal, allExpenses, personalRules, globalSuggestions, 0.4, systemCategoryIds)
-    const matched = matchIncome(matchedExpenses, income, transactions)
+    const matched = matchIncome(matchedExpenses, income, transactions, bankId)
     setPreview(matched)
     setPreviewOrder(sortPreviewIndices(matched))
     setAttentionCount(matched.filter(needsAttention).length)
@@ -176,9 +177,13 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   }
 
   async function handleCreateIncomeInline(index, label) {
-    const { error, data } = await addIncome({ label })
+    const { error, data } = await addIncome({ label, bank_account_id: bankId })
     if (error || !data) return null
-    handleAssignIncome(index, data.id)
+    // The statement's other paychecks belong on the same line.
+    setPreview(prev => matchIncome(
+      prev.map((t, i) => i === index
+        ? { ...t, matched_income_id: data.id, matched_expense_id: null, ignored: false, matched_source: 'manual' } : t),
+      [...income, data], transactions, bankId))
     return data.id
   }
 
@@ -241,6 +246,13 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     const { data: insertedRows, error, duplicatesSkipped } = await insertTransactions([...normalToInsert, ...transfersToInsert, ...excludedToInsert])
     setSaving(false)
     if (error) { setError(error.message); return }
+
+    // An income line that isn't tied to a bank yet now belongs to this one.
+    for (const line of income) {
+      if (!line.bank_account_id && insertedRows.some(t => t.matched_income_id === line.id)) {
+        await updateIncome(line.id, 'bank_account_id', acctId)
+      }
+    }
 
     // Give any transaction flagged yearly its own yearly item, and remember
     // it so next year's charge goes straight there. One at a time: two
@@ -447,7 +459,8 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
                         )}
                         <div className="rec-tx-assign">
                           <IncomeSelect
-                            incomeItems={income}
+                            incomeItems={incomeLinesFor(income, bankId, tx.matched_income_id)}
+                            suggestedName={incomeLineName(currentBankName)}
                             refundTargets={refunds}
                             value={tx.matched_income_id ?? tx.matched_expense_id ?? ''}
                             onSelectRefund={id => handleAssignMatch(i, id)}

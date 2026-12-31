@@ -19,6 +19,7 @@ const NEW_INCOME   = '__new__'
  *   onMarkAs       — (reason: 'refund' | 'non_payroll_deposit') => void
  *   onCreateIncome — (label) => Promise<newIncomeItemId | null>
  *   placeholder    — string shown when nothing is selected
+ *   suggestedName  — filled in when adding a new income line
  */
 export default function IncomeSelect({
   incomeItems,
@@ -30,9 +31,10 @@ export default function IncomeSelect({
   onMarkAs,
   onCreateIncome,
   placeholder = 'Choose income source…',
+  suggestedName = '',
 }) {
   const [addingNew, setAddingNew] = useState(false)
-  const [newLabel,  setNewLabel]  = useState('')
+  const [newLabel,  setNewLabel]  = useState(suggestedName)
   const [creating,  setCreating]  = useState(false)
 
   const selectValue = status === 'refund' ? REFUND

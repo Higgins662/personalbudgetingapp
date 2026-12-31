@@ -18,34 +18,13 @@ export default function WizardIncomeStep({ transactions, selections, onChange })
     // Auto-uncheck groups that look like transfers
     const initial = { ...selections }
     for (const g of tagged) {
-      if (initial[g.key] === undefined) {
-        initial[g.key] = {
-          checked: g.likelyIncome && !g.likelyTransfer,
-          label:   g.description,
-          total:   g.total,
-          avgPerOccurrence: g.avgPerOccurrence,
-        }
-      }
+      initial[g.key] ??= { checked: g.likelyIncome && !g.likelyTransfer }
     }
     onChange(initial)
   }, [transactions]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggle(key, checked) {
-    const g = groups.find(g => g.key === key)
-    onChange({
-      ...selections,
-      [key]: {
-        ...selections[key],
-        checked,
-        label: selections[key]?.label ?? g?.description ?? '',
-        total: g?.total ?? 0,
-        avgPerOccurrence: g?.avgPerOccurrence ?? 0,
-      },
-    })
-  }
-
-  function setLabel(key, label) {
-    onChange({ ...selections, [key]: { ...selections[key], label } })
+    onChange({ ...selections, [key]: { checked } })
   }
 
   if (!groups.length) {
@@ -70,7 +49,8 @@ export default function WizardIncomeStep({ transactions, selections, onChange })
         <strong>Check only money that comes in regularly from an outside source</strong> —
         your paycheck, freelance payments, rental income, etc.<br />
         <span style={{ color: 'var(--red)', fontWeight: 600 }}>Uncheck</span> transfers
-        between your own accounts, refunds, tax returns, or any one-time deposits.
+        between your own accounts, refunds, tax returns, or any one-time deposits.<br />
+        What you check is added up into one monthly income total for each bank.
       </div>
 
       {/* Flagged transfers — shown first, collapsed, auto-unchecked */}
@@ -120,16 +100,7 @@ export default function WizardIncomeStep({ transactions, selections, onChange })
                 <span className="wiz-income-check-box" />
               </label>
               <div className="wiz-income-group-body">
-                {isChecked ? (
-                  <input
-                    className="wiz-income-label-input"
-                    value={sel.label ?? g.description}
-                    onChange={e => setLabel(g.key, e.target.value)}
-                    placeholder="Click to rename this income source…"
-                  />
-                ) : (
-                  <span className="wiz-income-group-desc">{g.description}</span>
-                )}
+                <span className="wiz-income-group-desc">{g.description}</span>
                 <div className="wiz-income-group-meta">
                   <span>{g.count} deposit{g.count === 1 ? '' : 's'}</span>
                   <span>·</span>
