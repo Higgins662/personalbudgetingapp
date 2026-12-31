@@ -5,6 +5,8 @@ import { useAuth } from '../hooks/useAuth'
 import { useReset } from '../hooks/useReset'
 import { useUserPreferences } from '../hooks/useUserPreferences'
 import { toCSV, downloadZip } from '../lib/exportUtils'
+import { fetchAll } from '../lib/fetchAll'
+import { localDate } from '../lib/periods'
 import './SettingsPage.css'
 
 export default function SettingsPage() {
@@ -52,14 +54,20 @@ export default function SettingsPage() {
     setExporting(true); setExportErr(''); setExportDone(false)
     try {
       const [txRes, budgetRes, goalsRes, catsRes] = await Promise.all([
-        supabase.from('export_transactions').select('*'),
-        supabase.from('export_budget').select('*'),
+        // Rows that tie on all of these are identical, so paging is safe.
+        fetchAll(() => supabase.from('export_transactions').select('*')
+          .order('date', { ascending: false }).order('bank_account').order('description')
+          .order('amount').order('matched_budget_item').order('category')
+          .order('applied').order('ignored').order('created_at')),
+        fetchAll(() => supabase.from('export_budget').select('*')
+          .order('period_start').order('period_type').order('type').order('label')
+          .order('category').order('budgeted').order('actual').order('note').order('enabled')),
         supabase.from('export_goals').select('*'),
         supabase.from('export_categories').select('*'),
       ])
       const err = txRes.error || budgetRes.error || goalsRes.error || catsRes.error
       if (err) { setExportErr(err.message); setExporting(false); return }
-      const date = new Date().toISOString().split('T')[0]
+      const date = localDate()
       await downloadZip([
         { name: 'transactions.csv', content: toCSV(txRes.data) },
         { name: 'budget.csv',       content: toCSV(budgetRes.data) },
@@ -163,9 +171,9 @@ export default function SettingsPage() {
           <div>
             <div className="settings-label">Merchant matching contributions</div>
             <div className="settings-sublabel">
-              When you assign a transaction to a category, an anonymized version of that
-              merchant → category pairing is shared with all users to improve automatic
-              matching. No personal data — amounts, dates, or account info — is included.
+              When you file a transaction, up to three words of the merchant's name and the
+              category you chose help suggest categories to other users. They never see who
+              chose what. Amounts, dates and full descriptions are never shared.
               See our <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
             </div>
           </div>

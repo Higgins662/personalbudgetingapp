@@ -8,17 +8,21 @@ export function AuthProvider({ children }) {
   const [user, setUser]       = useState(null)
 
   useEffect(() => {
+    // Supabase announces the session again every time the tab regains focus,
+    // with a new user object. Keep the old one if it's the same person:
+    // everything that loads data depends on it, and reloading the whole app
+    // would also jump back to the current month.
+    const update = session => {
+      const next = session?.user ?? null
+      setSession(session ?? null)
+      setUser(prev => (prev?.id === next?.id && prev?.updated_at === next?.updated_at ? prev : next))
+    }
+
     // Grab current session on mount
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session ?? null)
-      setUser(data.session?.user ?? null)
-    })
+    supabase.auth.getSession().then(({ data }) => update(data.session))
 
     // Listen for auth state changes (login, logout, token refresh)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => update(session))
 
     return () => subscription.unsubscribe()
   }, [])

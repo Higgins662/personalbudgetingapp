@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo, useEffect } from 'react'
-import { parseCSV, getCSVHeaders, extractTransactions, guessColMap } from '../../lib/csvParser'
-import { autoMatch, matchIncomeTransactions } from '../../lib/fuzzyMatch'
+import { readStatement, layoutFor, mappingProblem, extractTransactions, signature } from '../../lib/csvParser'
+import { autoMatch } from '../../lib/fuzzyMatch'
+import { matchIncome, incomeLinesFor, incomeLineName } from '../../lib/incomeMatch'
 import { fmt } from '../../lib/format'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
@@ -8,25 +9,25 @@ import { usePayeeRules } from '../../hooks/usePayeeRules'
 import { useGlobalPatterns } from '../../hooks/useGlobalPatterns'
 import { tagTransfers } from '../../lib/transferDetection'
 import { promoteToAnnual } from '../../lib/annualConversion'
+import ColumnMapper from './ColumnMapper'
 import GroupedExpenseSelect from '../ui/GroupedExpenseSelect'
-import IncomeSelect from '../ui/IncomeSelect'
+import IncomeSelect, { refundTargets } from '../ui/IncomeSelect'
 import TransferPanel from '../ui/TransferPanel'
 import '../../pages/ReconcilePage.css'
 
 const NON_INCOME_REASONS = ['refund', 'non_payroll_deposit']
 
-/** True if this preview row still needs a decision — an unmatched expense,
- *  or an income deposit not yet assigned or flagged as not-income. Skipped
- *  rows are excluded — the user already decided what to do with those. */
-function needsAttention(tx) {
-  if (tx._skip) return false
-  return tx.amount > 0
-    ? !tx.matched_income_id && !NON_INCOME_REASONS.includes(tx.matched_source)
-    : !tx.matched_expense_id
-}
+/** Has this row been filed somewhere? A deposit can be income, a refund to a
+ *  category, or marked as neither. */
+const isResolved = tx => !!tx.matched_expense_id
+  || (tx.amount > 0 && (!!tx.matched_income_id || NON_INCOME_REASONS.includes(tx.matched_source)))
+
+/** True if this preview row still needs a decision. Skipped rows don't —
+ *  the user already decided what to do with those. */
+const needsAttention = tx => !tx._skip && !isResolved(tx)
 
 export default function ImportWizard({ budget, transactions: txHook, periods, onClose }) {
-  const { monthly, annual, income, categories, addIncome, ensureTransferItem,
+  const { monthly, annual, income, categories, addIncome, updateIncome, ensureTransferItem,
           loading: budgetLoading, reload: reloadBudget } = budget
   const { bankAccounts, transactions, insertTransactions, updateBankAccount, addBankAccount,
           loading: txLoading, reload: reloadTx } = txHook
@@ -39,9 +40,8 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   const [selAcct,      setSelAcct]      = useState('')
   const [newAcctName,  setNewAcctName]  = useState('')
   const [creatingNew,  setCreatingNew]  = useState(bankAccounts.length === 0)
-  const [csvHeaders,   setCsvHeaders]   = useState([])
-  const [csvRows,      setCsvRows]      = useState([])
-  const [colMap,       setColMap]       = useState({ dateCol: '', descCol: '', amountCol: '', amountSign: 'negative', creditCol: '' })
+  const [statement,    setStatement]    = useState(null) // { headers, rows }
+  const [colMap,       setColMap]       = useState(null)
   const [preview,        setPreview]        = useState([])
   const [previewOrder,   setPreviewOrder]   = useState([]) // display order, frozen at build time
   const [attentionCount, setAttentionCount] = useState(0)  // how many rows led the frozen order
@@ -54,6 +54,8 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   const [applyResult,  setApplyResult]  = useState(null)
 
   const allExpenses = [...monthly, ...annual]
+  const refunds     = refundTargets(allExpenses, categories)
+  const bankId      = creatingNew ? null : selAcct // no id until a new bank is saved
 
   // Make sure the Transfers & Payments budget item exists before the user
   // reaches the preview, so it's offerable in the assign dropdown. It's
@@ -94,33 +96,6 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     return imported
   }, [transactions, periods?.viewingMonth])
 
-  // Transactions in the current viewed month (for clear-month scope)
-  const currentMonthTx = useMemo(() => {
-    if (!periods?.viewingMonth) return []
-    const periodStart = periods.viewingMonth
-    const periodEnd   = periodStart.slice(0, 7) + '-31'
-    return transactions.filter(tx =>
-      !tx.ignored && tx.date >= periodStart && tx.date <= periodEnd
-    )
-  }, [transactions, periods?.viewingMonth])
-
-  const currentMonthTotal = currentMonthTx
-    .filter(t => t.amount < 0)
-    .reduce((s, t) => s + Math.abs(t.amount), 0)
-
-
-  // Live column preview
-  const livePreview = useMemo(() => {
-    if (!csvRows.length || !colMap.dateCol || !colMap.descCol || !colMap.amountCol) return null
-    const row = csvRows[0]
-    return {
-      date:   row[colMap.dateCol]   ?? '—',
-      desc:   row[colMap.descCol]   ?? '—',
-      amount: row[colMap.amountCol] ?? '—',
-      credit: colMap.creditCol ? (row[colMap.creditCol] ?? '—') : null,
-    }
-  }, [csvRows, colMap])
-
   function handleConfirmBank() {
     if (creatingNew && !newAcctName.trim()) { setError('Please name this bank account.'); return }
     if (!creatingNew && !selAcct)           { setError('Please select a bank account.'); return }
@@ -130,26 +105,13 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   function handleFile(e) {
     const file = e.target.files?.[0]
     if (!file) return
+    e.target.value = '' // so choosing the same file again still counts
     const reader = new FileReader()
     reader.onload = ev => {
-      const text    = ev.target.result
-      const headers = getCSVHeaders(text)
-      const rows    = parseCSV(text)
-      setCsvHeaders(headers); setCsvRows(rows)
-      const acct = bankAccounts.find(b => b.id === selAcct)
-      if (!creatingNew && acct?.col_date) {
-        // Restore remembered column mapping for this bank account
-        setColMap({
-          dateCol:    acct.col_date,
-          descCol:    acct.col_desc,
-          amountCol:  acct.col_amount,
-          amountSign: acct.amount_sign ?? 'negative',
-          creditCol:  acct.col_credit ?? '',
-        })
-      } else {
-        // Auto-detect columns from headers
-        setColMap(guessColMap(headers))
-      }
+      const read = readStatement(ev.target.result)
+      if (!read.rows.length) { setError('That file has no transactions in it.'); return }
+      setStatement(read)
+      setColMap(layoutFor(read, creatingNew ? null : bankAccounts.find(b => b.id === selAcct)))
       setStage('map'); setError('')
     }
     reader.readAsText(file)
@@ -164,17 +126,9 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   )
 
   async function handleBuildPreview() {
-    const splitMode = colMap.amountSign === 'split'
-    if (!colMap.dateCol || !colMap.descCol) {
-      setError('Please select Date and Description columns.'); return
-    }
-    if (splitMode && (!colMap.amountCol || !colMap.creditCol)) {
-      setError('Please select both the Debits and Credits columns.'); return
-    }
-    if (!splitMode && !colMap.amountCol) {
-      setError('Please select the Amount column.'); return
-    }
-    const raw = extractTransactions(csvRows, colMap, selAcct || 'pending')
+    const problem = mappingProblem(colMap)
+    if (problem) { setError(problem); return }
+    const raw = extractTransactions(statement.rows, colMap, selAcct || 'pending')
     if (!raw.length) { setError('No valid transactions found. Check your column mapping.'); return }
     const tagged       = tagTransfers(raw)
     const txTransfers  = tagged.filter(t => t.likelyTransfer)
@@ -185,13 +139,15 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     // failure just means no 'Others categorize this as ...' hints.
     const globalSuggestions = await suggestCategories(txNormal.map(t => t.description))
     const matchedExpenses = autoMatch(txNormal, allExpenses, personalRules, globalSuggestions, 0.4, systemCategoryIds)
-    const matched = matchIncomeTransactions(matchedExpenses, income)
+    const matched = matchIncome(matchedExpenses, income, transactions, bankId)
     setPreview(matched)
     setPreviewOrder(sortPreviewIndices(matched))
     setAttentionCount(matched.filter(needsAttention).length)
     setStage('preview'); setError('')
   }
 
+  /** File a row under a category. For a deposit, that means a refund: it
+   *  comes off the category's spending instead of counting as income. */
   async function handleAssignMatch(index, expenseItemId, { isTransfer = false } = {}) {
     const tx          = preview[index]
     const expenseItem = allExpenses.find(e => e.id === expenseItemId)
@@ -200,7 +156,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     // do, instead of landing in budget actuals. handleSave already ORs
     // t.ignored into the inserted row, so nothing else needs to change.
     setPreview(prev => prev.map((t, i) => i === index
-      ? { ...t, matched_expense_id: expenseItemId, matched_score: 1, matched_source: 'manual',
+      ? { ...t, matched_expense_id: expenseItemId, matched_income_id: null, matched_score: 1, matched_source: 'manual',
           ignored: isTransfer,
           suggested_category_name: undefined } : t))
     if (expenseItem) {
@@ -212,18 +168,22 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
 
   function handleAssignIncome(index, incomeItemId) {
     setPreview(prev => prev.map((t, i) => i === index
-      ? { ...t, matched_income_id: incomeItemId, matched_source: 'manual' } : t))
+      ? { ...t, matched_income_id: incomeItemId, matched_expense_id: null, ignored: false, matched_source: 'manual' } : t))
   }
 
   function handleMarkIncomeAs(index, reason) {
     setPreview(prev => prev.map((t, i) => i === index
-      ? { ...t, matched_income_id: null, matched_source: reason } : t))
+      ? { ...t, matched_income_id: null, matched_expense_id: null, matched_source: reason } : t))
   }
 
   async function handleCreateIncomeInline(index, label) {
-    const { error, data } = await addIncome({ label })
+    const { error, data } = await addIncome({ label, bank_account_id: bankId })
     if (error || !data) return null
-    handleAssignIncome(index, data.id)
+    // The statement's other paychecks belong on the same line.
+    setPreview(prev => matchIncome(
+      prev.map((t, i) => i === index
+        ? { ...t, matched_income_id: data.id, matched_expense_id: null, ignored: false, matched_source: 'manual' } : t),
+      [...income, data], transactions, bankId))
     return data.id
   }
 
@@ -252,20 +212,25 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   async function handleSave() {
     setSaving(true); setError('')
     let acctId = selAcct
+    const layout = {
+      col_date: colMap.dateCol, col_desc: colMap.descCol, col_amount: colMap.amountCol,
+      amount_sign: colMap.amountSign, col_credit: colMap.creditCol || null,
+    }
     if (creatingNew) {
-      const { data, error } = await addBankAccount({ name: newAcctName.trim(), col_date: colMap.dateCol, col_desc: colMap.descCol, col_amount: colMap.amountCol, amount_sign: colMap.amountSign, col_credit: colMap.creditCol || null })
+      const { data, error } = await addBankAccount({ name: newAcctName.trim(), ...layout })
       if (error) { setError(error.message); setSaving(false); return }
       acctId = data.id
     } else {
-      await updateBankAccount(acctId, { col_date: colMap.dateCol, col_desc: colMap.descCol, col_amount: colMap.amountCol, amount_sign: colMap.amountSign })
+      // Stop here if the layout can't be saved — carrying on would import
+      // now and then ask for the same columns again next month.
+      const { error } = await updateBankAccount(acctId, layout)
+      if (error) { setError(error.message); setSaving(false); return }
     }
-    // Preview rows flagged yearly, keyed by the same signature insertTransactions
-    // uses for dedup — lets us find each row's real (post-insert) id afterward.
-    const sigOf = r => `${acctId ?? ''}|${r.date}|${r.amount}|${(r.description || '').trim().toUpperCase()}`
-    const yearlyMatchByPreviewSig = new Map()
-    for (const t of preview) {
-      if (!t._skip && t._yearly && t.matched_expense_id) yearlyMatchByPreviewSig.set(sigOf(t), t.matched_expense_id)
-    }
+    // Rows flagged yearly, by signature, to find them again once they're saved
+    // and have an id.
+    const yearlySigs = new Set(
+      preview.filter(t => !t._skip && t._yearly && t.matched_expense_id)
+        .map(t => signature({ ...t, bank_account_id: acctId })))
 
     const normalToInsert = preview.filter(t => !t._skip)
       .map(({ suggested_category_name, suggested_hit_count, likelyTransfer, _yearly, ...t }) =>
@@ -282,13 +247,21 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     setSaving(false)
     if (error) { setError(error.message); return }
 
-    // Promote any transaction flagged yearly to its own dedicated annual item.
-    if (yearlyMatchByPreviewSig.size) {
-      const promotions = (insertedRows ?? [])
-        .map(row => [row, yearlyMatchByPreviewSig.get(sigOf(row))])
-        .filter(([, expenseItemId]) => expenseItemId)
-        .map(([row, expenseItemId]) => promoteToAnnual(row, expenseItemId))
-      if (promotions.length) await Promise.all(promotions)
+    // An income line that isn't tied to a bank yet now belongs to this one.
+    for (const line of income) {
+      if (!line.bank_account_id && insertedRows.some(t => t.matched_income_id === line.id)) {
+        await updateIncome(line.id, 'bank_account_id', acctId)
+      }
+    }
+
+    // Give any transaction flagged yearly its own yearly item, and remember
+    // it so next year's charge goes straight there. One at a time: two
+    // charges from the same payee should share an item, not race for it.
+    for (const row of insertedRows) {
+      if (!yearlySigs.has(signature(row))) continue
+      const yearlyItemId = await promoteToAnnual(row)
+      if (yearlyItemId) learnRule(row.description, yearlyItemId)
+      else setError(`Couldn't track "${row.description}" as yearly. It was imported under its monthly category instead.`)
     }
 
     // Contribute every matched transaction to the global payee pattern pool.
@@ -302,13 +275,17 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
         contribute(tx.description, cat.name)
       }
     }
-    const expenseRows    = normalToInsert.filter(t => t.amount < 0)
-    const incomeRows     = normalToInsert.filter(t => t.amount > 0)
-    const incomeResolved = incomeRows.filter(t => t.matched_income_id || NON_INCOME_REASONS.includes(t.matched_source))
-    const matched        = expenseRows.filter(t => t.matched_expense_id).length + incomeResolved.length
-    const unmatched      = expenseRows.filter(t => !t.matched_expense_id).length + (incomeRows.length - incomeResolved.length)
-    const unmatchedTotal = expenseRows.filter(t => !t.matched_expense_id).reduce((s, t) => s + Math.abs(t.amount), 0)
-    setImportResult({ matched, unmatched, unmatchedTotal, total: normalToInsert.length, transfersExcluded: excludedTransfers.size, transfersIncluded: transfersToInsert.length, duplicatesSkipped })
+    // Counted from what was actually saved, not from what was in the file.
+    const counted  = insertedRows.filter(t => !t.ignored || isResolved(t))
+    const openRows = counted.filter(t => !isResolved(t))
+    setImportResult({
+      total:             counted.length,
+      matched:           counted.length - openRows.length,
+      unmatched:         openRows.length,
+      unmatchedTotal:    openRows.reduce((s, t) => s + Math.abs(t.amount), 0),
+      transfersExcluded: insertedRows.length - counted.length,
+      duplicatesSkipped,
+    })
     setStage('done')
   }
 
@@ -325,21 +302,18 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   function reset() {
     setStage('bank'); setPreview([]); setPreviewOrder([]); setAttentionCount(0)
     setTransfers([]); setExcludedTransfers(new Set())
-    setCsvRows([]); setCsvHeaders([])
+    setStatement(null); setColMap(null)
     setError(''); setNewAcctName(''); setSelAcct('')
     setImportResult(null); setApplyResult(null)
     setCreatingNew(bankAccounts.length === 0)
-    if (fileRef.current) fileRef.current.value = ''
   }
 
   if (budgetLoading || txLoading) return <div className="loading-center"><span className="spinner" /> Loading…</div>
 
-  const recentTx        = transactions.slice(0, 50)
   const currentBankName = creatingNew ? newAcctName.trim() : bankAccounts.find(b => b.id === selAcct)?.name
   const ruleMatchCount  = preview.filter(t => t.matched_source === 'rule').length
   const fuzzyMatchCount = preview.filter(t => t.matched_source === 'fuzzy').length
   const suggestionCount = preview.filter(t => t.matched_source === 'global').length
-  const unappliedCount  = transactions.filter(t => !t.applied && !t.ignored && t.matched_expense_id).length
   // Full list (system categories included) — GroupedExpenseSelect needs to
   // see the system category so it can offer 'Transfers & Payments' as the
   // deliberate non-budget target; it segregates them itself.
@@ -389,7 +363,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
             )}
             {!creatingNew && selAcct && importedThisPeriod.has(selAcct) && (
               <div className="alert alert-info" style={{ marginBottom: '1rem', fontSize: '.83rem' }}>
-                ⚠️ You've already imported a statement from this account this month. Importing again may add duplicate transactions.
+                You've already imported a statement from this account this month. That's fine: anything already saved will be skipped.
               </div>
             )}
             {(creatingNew || bankAccounts.length === 0) && (
@@ -419,107 +393,8 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
         {/* Map */}
         {stage === 'map' && (
           <div className="rec-body fadein">
-            <p className="rec-map-hint">Found <strong>{csvRows.length}</strong> rows for <strong>{currentBankName}</strong>. Map each column.</p>
-            <div className="fgrid">
-              {[{ key: 'dateCol', label: 'Date column' }, { key: 'descCol', label: 'Description column' }].map(({ key, label }) => (
-                <div className="fg" key={key}>
-                  <label>{label}</label>
-                  <select value={colMap[key]} onChange={e => setColMap(m => ({ ...m, [key]: e.target.value }))}>
-                    <option value="">— Select —</option>
-                    {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-              ))}
-
-              {/* Single amount column */}
-              {colMap.amountSign !== 'split' && (
-                <div className="fg">
-                  <label>Amount column</label>
-                  <select value={colMap.amountCol} onChange={e => setColMap(m => ({ ...m, amountCol: e.target.value }))}>
-                    <option value="">— Select —</option>
-                    {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-              )}
-
-              <div className="fg">
-                <label>How many amount columns?</label>
-                <select
-                  value={colMap.amountSign === 'split' ? '2' : '1'}
-                  onChange={e => {
-                    if (e.target.value === '2') {
-                      setColMap(m => ({ ...m, amountSign: 'split', amountCol: '', creditCol: '' }))
-                    } else {
-                      setColMap(m => ({ ...m, amountSign: 'negative', creditCol: '' }))
-                    }
-                  }}
-                >
-                  <option value="1">1 column (debits + credits combined)</option>
-                  <option value="2">2 columns (debits and credits separate)</option>
-                </select>
-              </div>
-
-              {/* Single column — show sign selector */}
-              {colMap.amountSign !== 'split' && (
-                <div className="fg">
-                  <label>Debit amounts are…</label>
-                  <select value={colMap.amountSign} onChange={e => setColMap(m => ({ ...m, amountSign: e.target.value }))}>
-                    <option value="negative">Negative  −50 or (50)</option>
-                    <option value="positive">Positive  50</option>
-                  </select>
-                </div>
-              )}
-            </div>
-
-            {/* Two-column mode */}
-            {colMap.amountSign === 'split' && (
-              <div className="fgrid" style={{ marginTop: '0' }}>
-                <div className="fg">
-                  <label>Debits / Withdrawals column</label>
-                  <select value={colMap.amountCol} onChange={e => setColMap(m => ({ ...m, amountCol: e.target.value }))}>
-                    <option value="">— Select —</option>
-                    {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-                <div className="fg">
-                  <label>Credits / Deposits column</label>
-                  <select value={colMap.creditCol} onChange={e => setColMap(m => ({ ...m, creditCol: e.target.value }))}>
-                    <option value="">— Select —</option>
-                    {csvHeaders.map(h => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-              </div>
-            )}
-            {livePreview && (
-              <div className="rec-col-preview">
-                <div className="rec-col-preview-label">First transaction with these mappings:</div>
-                <div className="rec-col-preview-row">
-                  <span className="rec-col-preview-field"><span className="rec-col-preview-key">Date</span><span className="rec-col-preview-val">{livePreview.date}</span></span>
-                  <span className="rec-col-preview-field"><span className="rec-col-preview-key">Description</span><span className="rec-col-preview-val">{livePreview.desc}</span></span>
-                  <span className="rec-col-preview-field">
-                    <span className="rec-col-preview-key">{colMap.amountSign === 'split' ? 'Debits' : 'Amount'}</span>
-                    <span className="rec-col-preview-val mono">{livePreview.amount}</span>
-                  </span>
-                  {livePreview.credit !== null && (
-                    <span className="rec-col-preview-field">
-                      <span className="rec-col-preview-key">Credits</span>
-                      <span className="rec-col-preview-val mono">{livePreview.credit}</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-            {csvRows.length > 0 && (
-              <div className="rec-sample">
-                <div className="rec-sample-label">First 3 rows of your CSV</div>
-                <div className="rec-sample-scroll">
-                  <table>
-                    <thead><tr>{csvHeaders.map(h => <th key={h}>{h}</th>)}</tr></thead>
-                    <tbody>{csvRows.slice(0, 3).map((row, i) => <tr key={i}>{csvHeaders.map(h => <td key={h}>{row[h]}</td>)}</tr>)}</tbody>
-                  </table>
-                </div>
-              </div>
-            )}
+            <p className="rec-map-hint">Found <strong>{statement.rows.length}</strong> rows for <strong>{currentBankName}</strong>. Check that we read them correctly.</p>
+            <ColumnMapper headers={statement.headers} rows={statement.rows} colMap={colMap} onChange={setColMap} />
             <div style={{ display: 'flex', gap: '.5rem', marginTop: '1rem' }}>
               <button className="btn btn-p" onClick={handleBuildPreview}>Preview transactions →</button>
               <button className="btn btn-g" onClick={() => setStage('select')}>← Back</button>
@@ -545,7 +420,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
               {previewOrder.map((i, pos) => {
                 const tx = preview[i]
                 const isIncome = tx.amount > 0
-                const matched      = !isIncome ? allExpenses.find(e => e.id === tx.matched_expense_id) : null
+                const matched       = allExpenses.find(e => e.id === tx.matched_expense_id)
                 const matchedIncome = isIncome ? income.find(e => e.id === tx.matched_income_id) : null
                 const isFirstResolved = pos === attentionCount && attentionCount > 0 && attentionCount < previewOrder.length
                 return (
@@ -573,21 +448,27 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
                             💵 Matched to <strong>{matchedIncome.label}</strong> — change below if wrong
                           </div>
                         )}
+                        {matched && (
+                          <div className="rec-tx-match rec-tx-match-rule">🔄 Refund — comes off <strong>{matched.label}</strong></div>
+                        )}
                         {tx.matched_source === 'refund' && (
-                          <div className="rec-tx-match">🔄 Marked as a refund — not counted as income</div>
+                          <div className="rec-tx-match">🔄 Marked as a refund — left out of the budget</div>
                         )}
                         {tx.matched_source === 'non_payroll_deposit' && (
                           <div className="rec-tx-match">💰 Marked as a non-payroll deposit — not counted as income</div>
                         )}
                         <div className="rec-tx-assign">
                           <IncomeSelect
-                            incomeItems={income}
-                            value={tx.matched_income_id ?? ''}
+                            incomeItems={incomeLinesFor(income, bankId, tx.matched_income_id)}
+                            suggestedName={incomeLineName(currentBankName)}
+                            refundTargets={refunds}
+                            value={tx.matched_income_id ?? tx.matched_expense_id ?? ''}
+                            onSelectRefund={id => handleAssignMatch(i, id)}
                             status={['refund', 'non_payroll_deposit'].includes(tx.matched_source) ? tx.matched_source : null}
                             onSelectIncome={id => handleAssignIncome(i, id)}
                             onMarkAs={reason => handleMarkIncomeAs(i, reason)}
                             onCreateIncome={label => handleCreateIncomeInline(i, label)}
-                            placeholder="Choose income source…"
+                            placeholder="What was this deposit?"
                           />
                         </div>
                       </>
@@ -652,12 +533,12 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
                 </div>
                 {importResult.transfersExcluded > 0 && (
                   <div className="alert alert-info" style={{ fontSize: '.83rem', marginBottom: '1rem' }}>
-                    🔄 <strong>{importResult.transfersExcluded}</strong> transfer{importResult.transfersExcluded === 1 ? '' : 's'} excluded and saved as ignored.
+                    🔄 <strong>{importResult.transfersExcluded}</strong> transfer{importResult.transfersExcluded === 1 ? '' : 's'} saved but left out of the budget.
                   </div>
                 )}
                 {importResult.duplicatesSkipped > 0 && (
                   <div className="alert alert-info" style={{ fontSize: '.83rem', marginBottom: '1rem' }}>
-                    ⏭ <strong>{importResult.duplicatesSkipped}</strong> duplicate transaction{importResult.duplicatesSkipped === 1 ? '' : 's'} already existed and {importResult.duplicatesSkipped === 1 ? 'was' : 'were'} skipped.
+                    ⏭ <strong>{importResult.duplicatesSkipped}</strong> transaction{importResult.duplicatesSkipped === 1 ? ' was' : 's were'} already saved, so {importResult.duplicatesSkipped === 1 ? 'it was' : 'they were'} skipped.
                   </div>
                 )}
                 {importResult.unmatched > 0 && (

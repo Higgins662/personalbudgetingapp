@@ -24,14 +24,18 @@ export default function ReportsPage({ budget, periods }) {
 
   const availableMonths = periods?.availableMonths ?? []
 
-  // Default to the latest month once periods load
+  // Open on the month the rest of the app is showing — the newest month is
+  // often still empty.
   useEffect(() => {
-    if (!viewMonth && availableMonths.length) setViewMonth(availableMonths[0])
-  }, [availableMonths, viewMonth])
+    if (!viewMonth && availableMonths.length) {
+      setViewMonth(availableMonths.includes(periods.viewingMonth) ? periods.viewingMonth : availableMonths[0])
+    }
+  }, [availableMonths, viewMonth, periods?.viewingMonth])
 
-  // Fetch period_items for all monthly periods in one pass
+  // Fetch the viewed month plus the ones before it, for the trend and the
+  // comparison. Keyed on viewMonth so older months load too.
   useEffect(() => {
-    if (!user) return
+    if (!user || !viewMonth) return
     let alive = true
     ;(async () => {
       setLoading(true)
@@ -40,6 +44,7 @@ export default function ReportsPage({ budget, periods }) {
         .select('id, period_start')
         .eq('user_id', user.id)
         .eq('period_type', 'monthly')
+        .lte('period_start', viewMonth)
         .order('period_start', { ascending: false })
         .limit(TREND_MONTHS + 1)
 
@@ -66,7 +71,7 @@ export default function ReportsPage({ budget, periods }) {
       setLoading(false)
     })()
     return () => { alive = false }
-  }, [user])
+  }, [user, viewMonth])
 
   // Aggregate item-level month data to category level
   const rows = useMemo(() => {
@@ -132,7 +137,7 @@ export default function ReportsPage({ budget, periods }) {
     act: rows.reduce((s, r) => s + r.act, 0),
   }), [rows])
 
-  if (budgetLoading || loading) {
+  if (budgetLoading || (loading && viewMonth)) {
     return <div className="loading-center"><span className="spinner" /> Loading…</div>
   }
 

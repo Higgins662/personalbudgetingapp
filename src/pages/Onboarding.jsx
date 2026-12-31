@@ -2,11 +2,11 @@ import React, { useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useGlobalPatterns } from '../hooks/useGlobalPatterns'
-import { seedCategories, seedFallbackBudget, seedFromTransactions } from '../lib/seed'
+import { createBudget, userHasBudget } from '../lib/seed'
+import { buildPlan, suggestBudget } from '../lib/setupPlan'
 import { DEFAULT_CATEGORIES } from '../lib/seedData'
-import { collapseToCategories, calculateBudgets, estimateMonths } from '../lib/transactionAnalysis'
-import { normalizePattern } from '../lib/fuzzyMatch'
-import { fmt } from '../lib/format'
+import { withoutDuplicates } from '../lib/csvParser'
+import { startOfMonth } from '../lib/periods'
 import WizardCsvStep from '../components/wizard/WizardCsvStep'
 import WizardIncomeStep from '../components/wizard/WizardIncomeStep'
 import WizardExpenseStep from '../components/wizard/WizardExpenseStep'
@@ -59,16 +59,15 @@ const BANK_TIPS = [
 
 export default function Onboarding() {
   const { user } = useAuth()
-  const { suggest: suggestCategories } = useGlobalPatterns()
+  const { suggest: suggestCategories, contribute } = useGlobalPatterns()
   const navigate  = useNavigate()
 
   const [step,    setStep]    = useState(1)
   const [loading, setLoading] = useState(false)
   const [error,   setError]   = useState('')
 
-  // Fix #5 — goal question removed; only name and household remain
+  // Only used to say hello at the end; never saved
   const [name,      setName]      = useState('')
-  const [household, setHousehold] = useState('')
 
   // Fix #6 — CSV tip panel toggle
   const [showCsvTip, setShowCsvTip] = useState(false)
@@ -80,7 +79,6 @@ export default function Onboarding() {
   const [categories, setCategories] = useState(
     DEFAULT_CATEGORIES.map((c, i) => ({ ...c, id: `seed-${i}`, user_id: null }))
   )
-  const [userCategories, setUserCategories] = useState([])
 
   // Step 3 — income
   const [incomeSelections, setIncomeSelections] = useState({})
@@ -95,12 +93,9 @@ export default function Onboarding() {
   const [budgetOverrides, setBudgetOverrides] = useState({})
   const [savingsPct,      setSavingsPct]      = useState(0)
 
-  const allTransactions = useMemo(() =>
-    pendingBanks.flatMap((b, bi) =>
-      b.transactions.map(tx => ({ ...tx, stagingBankId: `bank-${bi}` }))
-    ), [pendingBanks])
+  const allTransactions = useMemo(() => pendingBanks.flatMap(b => b.transactions), [pendingBanks])
 
-  const debitTx = allTransactions.filter(t => t.amount < 0)
+  const debitTx = useMemo(() => allTransactions.filter(t => t.amount < 0), [allTransactions])
 
   // Crowd-sourced category suggestions for these payees, looked up server-side.
   // null = still loading, so the expense step doesn't pre-fill from fuzzy
@@ -110,164 +105,61 @@ export default function Onboarding() {
   useEffect(() => {
     let alive = true
     setGlobalSuggestions(null)
-    suggestCategories(allTransactions.filter(t => t.amount < 0).map(t => t.description))
+    suggestCategories(debitTx.map(t => t.description))
       .then(map => { if (alive) setGlobalSuggestions(map) })
     return () => { alive = false }
-  }, [allTransactions, suggestCategories])
+  }, [debitTx, suggestCategories])
 
-  function canAdvanceFrom(s) { return true }
+  // Everything the budget is worked out from — shown on step 5, saved after it.
+  const choices = { accounts: pendingBanks, categories, assignments, yearlyKeys, incomeSelections, savingsPct, budgetOverrides }
 
-  async function handleNext() {
-    setError('')
+  // Someone who already has a budget has no business here (old bookmark, back
+  // button). If we can't tell, let them stay: saving refuses a second budget.
+  useEffect(() => {
+    userHasBudget(user.id).then(has => { if (has) navigate('/dashboard', { replace: true }) }).catch(() => {})
+  }, [user.id, navigate])
 
-    if (step === 2) {
-      setLoading(true)
-      if (pendingBanks.length === 0) {
-        const { catMap, error } = await seedCategories(user.id)
-        if (error) { setError(error.message); setLoading(false); return }
-        await seedFallbackBudget(user.id, catMap)
-        setLoading(false)
-        navigate('/dashboard', { replace: true })
-        return
+  /** Another file for an account already added continues it, so month-by-month
+   *  downloads are one account with a longer history. */
+  function handleAddBank(added) {
+    setPendingBanks(prev => {
+      const i = prev.findIndex(b => b.name.toLowerCase() === added.name.toLowerCase())
+      if (i === -1) return [...prev, added]
+      const { fresh } = withoutDuplicates(added.transactions, prev[i].transactions)
+      const merged = {
+        ...added,
+        name: prev[i].name,
+        fileName: `${prev[i].fileName}, ${added.fileName}`,
+        transactions: [...prev[i].transactions, ...fresh],
       }
-      const { catMap, error: catErr } = await seedCategories(user.id)
-      if (catErr) { setError(catErr.message); setLoading(false); return }
-      setCategories(prev => prev.map(c => {
-        const realId = catMap[c.name]
-        return realId ? { ...c, id: realId } : c
-      }))
-      setLoading(false)
-      setStep(3)
-      return
-    }
-
-    if (step === 5) {
-      setLoading(true)
-      try {
-        const err = await handleCommit()
-        setLoading(false)
-        if (err) { setError(err.message ?? String(err)); return }
-        setStep(6)
-      } catch (e) {
-        setLoading(false)
-        setError(e.message ?? 'Something went wrong saving your budget. Please try again.')
-      }
-      return
-    }
-
-    setStep(s => s + 1)
+      return prev.map((b, j) => (j === i ? merged : b))
+    })
   }
 
-  async function handleCommit() {
-    const months = estimateMonths(allTransactions)
+  async function save(plan) {
+    setLoading(true); setError('')
+    const { error } = await createBudget(user.id, plan)
+    setLoading(false)
+    if (error) setError(`Your budget wasn't saved: ${error.message} Nothing was changed, so you can try again.`)
+    return !error
+  }
 
-    const taggedGroups = Object.entries(assignments).map(([key, catId]) => {
-      const cat    = categories.find(c => c.id === catId)
-      const groupTx = debitTx.filter(tx => normalizePattern(tx.description) === key)
-      const total  = groupTx.reduce((s, t) => s + Math.abs(t.amount), 0)
-      return { key, assignedCategoryId: catId, assignedCategoryName: cat?.name ?? '', total }
-    }).filter(g => g.assignedCategoryId)
+  async function handleSkip() {
+    if (await save(buildPlan({ month: startOfMonth() }))) navigate('/dashboard', { replace: true })
+  }
 
-    const categoryTotals = collapseToCategories(taggedGroups, categories)
-    const budgets        = calculateBudgets(categoryTotals, months, savingsPct, budgetOverrides, categories)
-
-    const creditTx = allTransactions.filter(t => t.amount > 0)
-    const now = new Date()
-    const curMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-
-    const incomeRows = Object.entries(incomeSelections)
-      .filter(([, s]) => s.checked)
-      .map(([key, s], i) => {
-        // budgeted: an ongoing average target, same treatment as expense budgets
-        const budgeted = Math.round((s.total || 0) / months)
-        // actual: only real deposits dated THIS month — 0 if none happened
-        // yet, exactly like expenses (which only show real dated spending).
-        // Averaging or posting a multi-month total here would make income
-        // look inflated relative to expenses and skew net cash flow.
-        const groupTx = creditTx.filter(tx => normalizePattern(tx.description) === key)
-        const thisMonthTotal = groupTx
-          .filter(tx => tx.date?.slice(0, 7) === curMonthPrefix)
-          .reduce((sum, tx) => sum + tx.amount, 0)
-        return {
-          label:    s.label || 'Income',
-          budgeted,
-          actual:   Math.round(thisMonthTotal),
-          note:     '',
-          sort_order: i,
-        }
-      })
-    if (!incomeRows.length) {
-      incomeRows.push({ label: 'Income', budgeted: 0, actual: 0, note: '', sort_order: 0 })
-    }
-
-    // Yearly payees become individual expense_items (one per payee, not per category)
-    // so they show as named subscriptions on the Yearly tab
-    const yearlyExpenseRows = [...yearlyKeys].map((key, i) => {
-      const catId   = assignments[key]
-      const cat     = categories.find(c => c.id === catId)
-      // Get all transactions for this payee to get the real annual total
-      const groupTx = debitTx.filter(tx => normalizePattern(tx.description) === key)
-      const total   = groupTx.reduce((s, t) => s + Math.abs(t.amount), 0)
-      // Use the original description as the label (prettified)
-      const label   = groupTx[0]?.description ?? key
-      return {
-        label,
-        category_id: catId ?? null,
-        budgeted:    Math.round(total),  // full annual amount
-        actual:      Math.round(total),
-        frequency:   'annual',
-        note:        '',
-        sort_order:  1000 + i,           // after monthly items
+  async function handleNext() {
+    if (step === 2 && !pendingBanks.length) return handleSkip()
+    if (step === 5) {
+      const plan = buildPlan({ month: startOfMonth(), ...choices })
+      if (!await save(plan)) return
+      for (const { pattern, item } of plan.rules) {
+        const { category, frequency } = plan.items[item]
+        if (!categories.find(c => c.name === category)?.is_system) contribute(pattern, category, frequency === 'annual')
       }
-    }).filter(r => r.category_id)
-
-    // Monthly expenseRows: exclude any categories that are ONLY yearly
-    // (categories shared by monthly + yearly payees still appear monthly)
-    const yearlyCatIds = new Set(
-      [...yearlyKeys].map(key => assignments[key]).filter(Boolean)
-    )
-    // A category is monthly-only if it has at least one non-yearly payee assigned to it
-    const monthlyCatIds = new Set(
-      Object.entries(assignments)
-        .filter(([key]) => !yearlyKeys.has(key))
-        .map(([, catId]) => catId)
-        .filter(Boolean)
-    )
-
-    const expenseRows = [
-      // Monthly: category-level rows, excluding purely-yearly categories
-      ...categoryTotals
-        .filter(cat => monthlyCatIds.has(cat.categoryId))
-        .map((cat, i) => ({
-          label:       cat.categoryName,
-          category_id: cat.categoryId,
-          budgeted:    budgets[cat.categoryId] ?? 0,
-          actual:      Math.floor(cat.total / months),
-          frequency:   'monthly',
-          note:        '',
-          sort_order:  i,
-        })),
-      // Yearly: individual payee rows
-      ...yearlyExpenseRows,
-    ]
-
-    const payeeRuleMap = {}
-    for (const [key, catId] of Object.entries(assignments)) {
-      if (catId) payeeRuleMap[key] = catId
     }
-
-    const bankAccountsWithIds = pendingBanks.map((b, i) => ({ ...b, stagingId: `bank-${i}` }))
-
-    const taggedTx = allTransactions.map(tx => ({
-      ...tx,
-      assignedCategoryId: assignments[normalizePattern(tx.description)] ?? null,
-    }))
-
-    const { error } = await seedFromTransactions(user.id, {
-      incomeRows, expenseRows, bankAccounts: bankAccountsWithIds,
-      transactions: taggedTx, payeeRuleMap, userCategories,
-    })
-    return error ?? null
+    setError('')
+    setStep(s => s + 1)
   }
 
   function handleFinish() {
@@ -294,10 +186,8 @@ export default function Onboarding() {
   }
 
   function handleAddCategory(newCat) {
-    const tempId  = `user-${Date.now()}`
-    const withId  = { ...newCat, id: tempId, user_id: null }
-    setCategories(prev => [...prev, withId])
-    setUserCategories(prev => [...prev, withId])
+    if (categories.some(c => c.name.toLowerCase() === newCat.name.toLowerCase())) return
+    setCategories(prev => [...prev, { ...newCat, id: `user-${prev.length}`, sort_order: 100 + prev.length }])
   }
 
   const hasBanks = pendingBanks.length > 0
@@ -338,11 +228,6 @@ export default function Onboarding() {
                   <label>Your name <span style={{ color: 'var(--ink3)', fontWeight: 400 }}>(optional)</span></label>
                   <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Sarah" autoFocus />
                 </div>
-                <div className="wiz-field">
-                  <label>Household size <span style={{ color: 'var(--ink3)', fontWeight: 400 }}>(optional)</span></label>
-                  <input type="number" min="1" max="20" value={household}
-                    onChange={e => setHousehold(e.target.value)} placeholder="e.g. 4" />
-                </div>
               </div>
             </div>
           )}
@@ -381,9 +266,8 @@ export default function Onboarding() {
               </div>
 
               <WizardCsvStep
-                expenseItems={[]}
                 pendingBanks={pendingBanks}
-                onAddBank={b => setPendingBanks(prev => [...prev, b])}
+                onAddBank={handleAddBank}
                 onRemoveBank={i => setPendingBanks(prev => prev.filter((_, idx) => idx !== i))}
               />
             </div>
@@ -437,10 +321,8 @@ export default function Onboarding() {
                 to set a savings target, or adjust any category individually.
               </div>
               <WizardBudgetStep
-                transactions={debitTx}
-                incomeSelections={incomeSelections}
-                categories={categories}
-                assignments={assignments}
+                accounts={pendingBanks}
+                suggestion={suggestBudget(choices)}
                 budgetOverrides={budgetOverrides}
                 onOverridesChange={setBudgetOverrides}
                 savingsPct={savingsPct}
@@ -457,7 +339,7 @@ export default function Onboarding() {
               <div className="wiz-step-hint" style={{ marginBottom: '1.5rem' }}>
                 {hasBanks
                   ? `We imported ${txCount} transactions, built your budget from real spending, and set your actuals from day one. Your Dashboard has real numbers.`
-                  : 'Your budget is set up with 17 default categories. Head to Transactions anytime to import a bank statement and populate your actuals.'}
+                  : 'Your budget is set up with a starting set of categories. Head to Transactions anytime to import a bank statement and populate your actuals.'}
               </div>
               <div className="wiz-summary-grid" style={{ marginBottom: '1.5rem', textAlign: 'left' }}>
                 <div className="wiz-scard">
@@ -466,7 +348,7 @@ export default function Onboarding() {
                 </div>
                 <div className="wiz-scard">
                   <div className="wiz-scard-val" style={{ color: 'var(--green)' }}>
-                    {Object.values(incomeSelections).filter(s => s.checked).length}
+                    {suggestBudget(choices).income.length}
                   </div>
                   <div className="wiz-scard-lbl">Income Sources</div>
                 </div>
@@ -495,21 +377,15 @@ export default function Onboarding() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
             <span style={{ fontSize: '.78rem', color: 'var(--ink3)' }}>Step {step} of {STEPS.length}</span>
             {step < 6 && step !== 2 && (
-              <button className="wiz-skip" onClick={handleFinish}>Skip setup</button>
+              <button className="wiz-skip" disabled={loading} onClick={handleSkip}>Skip setup</button>
             )}
             {step === 2 && (
-              <button className="wiz-skip" onClick={async () => {
-                setLoading(true)
-                const { catMap, error } = await seedCategories(user.id)
-                if (!error) await seedFallbackBudget(user.id, catMap)
-                setLoading(false)
-                navigate('/dashboard', { replace: true })
-              }}>
+              <button className="wiz-skip" disabled={loading} onClick={handleSkip}>
                 Skip — set up manually
               </button>
             )}
             {step < 6 && (
-              <button className="btn btn-p" disabled={loading || !canAdvanceFrom(step)} onClick={handleNext}>
+              <button className="btn btn-p" disabled={loading} onClick={handleNext}>
                 {loading
                   ? <><span className="spinner" style={{ width: 14, height: 14 }} /> Working…</>
                   : step === 2 && !hasBanks ? 'Skip statements →'

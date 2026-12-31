@@ -1,23 +1,10 @@
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
-
-function startOfMonth(d = new Date()) {
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().split('T')[0]
-}
-function startOfYear(d = new Date()) {
-  return new Date(d.getFullYear(), 0, 1).toISOString().split('T')[0]
-}
-function addMonths(dateStr, n) {
-  const d = new Date(dateStr + 'T00:00:00')
-  d.setMonth(d.getMonth() + n)
-  return d.toISOString().split('T')[0]
-}
-function addYears(dateStr, n) {
-  const d = new Date(dateStr + 'T00:00:00')
-  d.setFullYear(d.getFullYear() + n)
-  return d.toISOString().split('T')[0]
-}
+import {
+  startOfMonth, startOfYear, addMonths, addYears, yearOfMonth,
+  previousAvailable, nextAvailable, landingMonth,
+} from '../lib/periods'
 
 export function formatMonthLabel(dateStr) {
   const d = new Date(dateStr + 'T00:00:00')
@@ -44,7 +31,11 @@ export function usePeriods() {
   const [currentMonthPeriod, setCurrentMonthPeriod] = useState(null) // { id, period_start }
   const [currentYearPeriod,  setCurrentYearPeriod]  = useState(null)
   const [monthItems, setMonthItems] = useState([]) // period_items for the viewed month
-  const [yearItems,  setYearItems]  = useState([])
+  const [yearItems,  setYearItems]  = useState([]) // period_items for the year on the Yearly tab
+  const [monthYearItems, setMonthYearItems] = useState([]) // ...and for the year the viewed month falls in
+
+  const [prevMonthItems, setPrevMonthItems] = useState([]) // the periods before those, for overspend warnings
+  const [prevYearItems,  setPrevYearItems]  = useState([])
 
   const [viewingMonth, setViewingMonth] = useState(startOfMonth())
   const [viewingYear,  setViewingYear]  = useState(startOfYear())
@@ -93,26 +84,17 @@ export function usePeriods() {
     setCurrentMonthPeriod(curMonth)
     setCurrentYearPeriod(curYear)
 
-    // Default the initial view to last month instead of the current one if
-    // the current month has no real activity yet (nothing imported/applied)
-    // — a brand new, all-zero month isn't a useful thing to land on. The
-    // user can still navigate forward to it; this only affects where
-    // Dashboard/Income/Monthly Expenses land on load.
-    let initialViewingMonth = curMonth?.period_start ?? thisMonth
-    if (curMonth) {
-      const { data: curItems } = await supabase
-        .from('period_items')
-        .select('actual')
-        .eq('period_id', curMonth.id)
-      const hasActivity = (curItems ?? []).some(pi => (pi.actual || 0) > 0)
-      if (!hasActivity) {
-        const prevMonthStart = addMonths(curMonth.period_start, -1)
-        if (months.some(p => p.period_start === prevMonthStart)) {
-          initialViewingMonth = prevMonthStart
-        }
-      }
-    }
-    setViewingMonth(initialViewingMonth)
+    // Land on the current month if anything has been applied to it, otherwise
+    // on the most recent month with activity: a brand new, all-zero month
+    // isn't a useful thing to open to. The user can still step forward.
+    const recent = months.slice(0, 12)
+    const startById = Object.fromEntries(recent.map(p => [p.id, p.period_start]))
+    const { data: activeItems } = recent.length
+      ? await supabase.from('period_items').select('period_id')
+          .in('period_id', recent.map(p => p.id)).neq('actual', 0)
+      : { data: [] }
+    const withActivity = new Set((activeItems ?? []).map(pi => startById[pi.period_id]))
+    setViewingMonth(landingMonth(recent.map(p => p.period_start), withActivity, thisMonth))
     setViewingYear(curYear?.period_start ?? thisYear)
 
     setLoading(false)
@@ -121,42 +103,53 @@ export function usePeriods() {
   useEffect(() => { init() }, [init])
 
   // ── Load period_items whenever the viewed month/year changes ───────────────
-  const loadMonthItems = useCallback(async (periodStart) => {
-    if (!user) return
+  const fetchItems = useCallback(async (periodType, periodStart) => {
+    if (!user) return []
     const { data: period } = await supabase
       .from('budget_periods')
       .select('id')
-      .eq('user_id', user.id).eq('period_type', 'monthly').eq('period_start', periodStart)
+      .eq('user_id', user.id).eq('period_type', periodType).eq('period_start', periodStart)
       .maybeSingle()
-
-    if (!period) { setMonthItems([]); return }
-
-    const { data } = await supabase
-      .from('period_items')
-      .select('*')
-      .eq('period_id', period.id)
-    setMonthItems(data ?? [])
+    if (!period) return []
+    const { data } = await supabase.from('period_items').select('*').eq('period_id', period.id)
+    return data ?? []
   }, [user])
 
-  const loadYearItems = useCallback(async (periodStart) => {
-    if (!user) return
-    const { data: period } = await supabase
-      .from('budget_periods')
-      .select('id')
-      .eq('user_id', user.id).eq('period_type', 'yearly').eq('period_start', periodStart)
-      .maybeSingle()
+  const loadMonthItems = useCallback(async (monthStart) => {
+    setMonthItems(await fetchItems('monthly', monthStart))
+  }, [fetchItems])
 
-    if (!period) { setYearItems([]); return }
+  const loadYearItems = useCallback(async (yearStart) => {
+    setYearItems(await fetchItems('yearly', yearStart))
+  }, [fetchItems])
 
-    const { data } = await supabase
-      .from('period_items')
-      .select('*')
-      .eq('period_id', period.id)
-    setYearItems(data ?? [])
-  }, [user])
+  const monthsYear = yearOfMonth(viewingMonth)
+  const loadMonthYearItems = useCallback(async (yearStart) => {
+    setMonthYearItems(await fetchItems('yearly', yearStart))
+  }, [fetchItems])
 
   useEffect(() => { if (!loading) loadMonthItems(viewingMonth) }, [viewingMonth, loading, loadMonthItems])
   useEffect(() => { if (!loading) loadYearItems(viewingYear) },   [viewingYear,  loading, loadYearItems])
+  useEffect(() => { if (!loading) loadMonthYearItems(monthsYear) }, [monthsYear, loading, loadMonthYearItems])
+
+  // Neighbouring periods that exist — see previousAvailable() for why this
+  // isn't simply "one month either side".
+  const prevMonth = previousAvailable(availableMonths, viewingMonth)
+  const nextMonth = nextAvailable(availableMonths, viewingMonth)
+  const prevYear  = previousAvailable(availableYears, viewingYear)
+  const nextYear  = nextAvailable(availableYears, viewingYear)
+
+  useEffect(() => {
+    if (loading) return
+    let alive = true
+    const load = async (type, start, set) => {
+      const items = start ? await fetchItems(type, start) : []
+      if (alive) set(items)
+    }
+    load('monthly', prevMonth, setPrevMonthItems)
+    load('yearly',  prevYear,  setPrevYearItems)
+    return () => { alive = false }
+  }, [loading, prevMonth, prevYear, fetchItems])
 
   // ── Manual rollover ──────────────────────────────────────────────────────
   async function startNewMonth() {
@@ -191,8 +184,9 @@ export function usePeriods() {
   async function updatePeriodItem(periodItemId, field, value) {
     setMonthItems(prev => prev.map(pi => pi.id === periodItemId ? { ...pi, [field]: value } : pi))
     setYearItems (prev => prev.map(pi => pi.id === periodItemId ? { ...pi, [field]: value } : pi))
+    setMonthYearItems(prev => prev.map(pi => pi.id === periodItemId ? { ...pi, [field]: value } : pi))
     const { error } = await supabase.from('period_items').update({ [field]: value }).eq('id', periodItemId)
-    if (error) { loadMonthItems(viewingMonth); loadYearItems(viewingYear) }
+    if (error) { loadMonthItems(viewingMonth); loadYearItems(viewingYear); loadMonthYearItems(monthsYear) }
     return { error }
   }
 
@@ -202,38 +196,34 @@ export function usePeriods() {
       p_user_id: user.id, p_item_id: itemId, p_item_type: itemType, p_frequency: frequency,
     })
     // Refresh whichever list is relevant
-    if (frequency === 'annual') loadYearItems(viewingYear)
+    if (frequency === 'annual') { loadYearItems(viewingYear); loadMonthYearItems(monthsYear) }
     else loadMonthItems(viewingMonth)
   }
 
   const isViewingCurrentMonth = viewingMonth === currentMonthPeriod?.period_start
   const isViewingCurrentYear  = viewingYear  === currentYearPeriod?.period_start
 
-  // The month right before "current" — most likely where the real, most
-  // recent activity actually lives (see init(): we default to landing here
-  // when the current month has nothing in it yet). Distinct from genuinely
-  // old months two or more back, where "view only" framing still applies.
+  // The last month before "current" — most likely where the real, most recent
+  // activity lives. Distinct from genuinely old months two or more back,
+  // where "view only" framing still applies.
   const isViewingMostRecentPastMonth = !isViewingCurrentMonth
     && !!currentMonthPeriod
-    && addMonths(viewingMonth, 1) === currentMonthPeriod.period_start
-
-  const canGoPrevMonth = availableMonths.includes(addMonths(viewingMonth, -1))
-  const canGoNextMonth = availableMonths.includes(addMonths(viewingMonth, 1))
-  const canGoPrevYear  = availableYears.includes(addYears(viewingYear, -1))
-  const canGoNextYear  = availableYears.includes(addYears(viewingYear, 1))
+    && nextMonth === currentMonthPeriod.period_start
 
   return {
     loading, error, rolling,
+    availableMonths, availableYears,
     currentMonthPeriod, currentYearPeriod,
     viewingMonth, viewingYear,
     setViewingMonth, setViewingYear,
     isViewingCurrentMonth, isViewingCurrentYear, isViewingMostRecentPastMonth,
-    canGoPrevMonth, canGoNextMonth, canGoPrevYear, canGoNextYear,
-    goPrevMonth: () => setViewingMonth(m => addMonths(m, -1)),
-    goNextMonth: () => setViewingMonth(m => addMonths(m, 1)),
-    goPrevYear:  () => setViewingYear(y => addYears(y, -1)),
-    goNextYear:  () => setViewingYear(y => addYears(y, 1)),
-    monthItems, yearItems,
+    canGoPrevMonth: !!prevMonth, canGoNextMonth: !!nextMonth,
+    canGoPrevYear:  !!prevYear,  canGoNextYear:  !!nextYear,
+    goPrevMonth: () => prevMonth && setViewingMonth(prevMonth),
+    goNextMonth: () => nextMonth && setViewingMonth(nextMonth),
+    goPrevYear:  () => prevYear  && setViewingYear(prevYear),
+    goNextYear:  () => nextYear  && setViewingYear(nextYear),
+    monthItems, yearItems, monthYearItems, prevMonthItems, prevYearItems,
     updatePeriodItem, ensurePeriodItem,
     startNewMonth, startNewYear,
     reload: init,

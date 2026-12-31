@@ -1,47 +1,9 @@
-/**
- * This is a PATCH to useBudget.js — it shows only the lines that change.
- *
- * In your existing useBudget.js, find the "Derived totals" section
- * and replace the three active row filters with these:
- *
- * BEFORE:
- *   const activeIncome  = income.filter(r => r.enabled !== false)
- *   const activeMonthly = monthly.filter(r => r.enabled !== false)
- *   const activeAnnual  = annual.filter(r => r.enabled !== false)
- *
- * AFTER:
- *   const activeIncome  = income.filter(r => r.enabled !== false && !isSystemCategory(r, categories))
- *   const activeMonthly = monthly.filter(r => r.enabled !== false && !isSystemCategory(r, categories))
- *   const activeAnnual  = annual.filter(r => r.enabled !== false && !isSystemCategory(r, categories))
- *
- * And add this helper function anywhere above the return statement:
- *
- *   function isSystemCategory(row, categories) {
- *     if (!row.category_id) return false
- *     const cat = categories.find(c => c.id === row.category_id)
- *     return cat?.is_system === true
- *   }
- *
- * Also update the CategoriesPage to hide system categories from the
- * editable category grid (they should be read-only / not deletable).
- */
-
-// ── Full updated useBudget.js for reference ──────────────────────────────────
-// If you prefer to replace the whole file, the full version is below.
-// The only changes from the previous version are:
-//   1. The isSystemCategory helper (new)
-//   2. The three activeIncome/Monthly/Annual filters (updated)
-//   3. The disabledIncome/Monthly/Annual counts (updated to also exclude system)
-
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
+import { computeTotals, isSystemCategory, overspend } from '../lib/budgetTotals'
 
-export function isSystemCategory(row, categories) {
-  if (!row.category_id) return false
-  const cat = categories.find(c => c.id === row.category_id)
-  return cat?.is_system === true
-}
+export { isSystemCategory }
 
 export function useBudget(periods) {
   const { user } = useAuth()
@@ -116,23 +78,23 @@ export function useBudget(periods) {
     return periods.updatePeriodItem(row.period_item_id, field, value)
   }
 
-  function mergePeriod(items, periodItems, itemType) {
+  function mergePeriod(items, periodItems, itemType, lastPeriodItems = []) {
     return items.map(item => {
       const pi = periodItems?.find(p => p.item_id === item.id && p.item_type === itemType)
       return {
         ...item,
         budgeted:       pi?.budgeted ?? 0,
         actual:         pi?.actual ?? 0,
-        flagged:        pi?.flagged ?? false,
-        flag_variance:  pi?.flag_variance ?? null,
+        overLast:       overspend(lastPeriodItems.find(p => p.item_id === item.id)),
         period_item_id: pi?.id ?? null,
       }
     })
   }
 
   const incomeWithPeriod  = periods ? mergePeriod(income,  periods.monthItems, 'income')  : income
-  const monthlyWithPeriod = periods ? mergePeriod(monthly, periods.monthItems, 'expense') : monthly
-  const annualWithPeriod  = periods ? mergePeriod(annual,  periods.yearItems,  'expense') : annual
+  const monthlyWithPeriod = periods ? mergePeriod(monthly, periods.monthItems, 'expense', periods.prevMonthItems) : monthly
+  const annualWithPeriod  = periods ? mergePeriod(annual,  periods.yearItems,  'expense', periods.prevYearItems) : annual
+  const annualForMonth    = periods ? mergePeriod(annual,  periods.monthYearItems, 'expense') : annual
 
   function makeUpdater(table, setFn, rows) {
     return (id, field, value) => {
@@ -282,35 +244,13 @@ export function useBudget(periods) {
     return { error: null, data }
   }
 
-  // ── Totals — system categories excluded ────────────────────────────────────
-  const activeIncome  = incomeWithPeriod.filter(r => r.enabled !== false && !isSystemCategory(r, categories))
-  const activeMonthly = monthlyWithPeriod.filter(r => r.enabled !== false && !isSystemCategory(r, categories))
-  const activeAnnual  = annualWithPeriod.filter(r => r.enabled !== false && !isSystemCategory(r, categories))
-
-  const totalBudgetedIncome   = activeIncome.reduce((s, r)  => s + (r.budgeted || 0), 0)
-  const totalActualIncome     = activeIncome.reduce((s, r)  => s + (r.actual   || 0), 0)
-  const totalBudgetedMonthly  = activeMonthly.reduce((s, r) => s + (r.budgeted || 0), 0)
-  const totalActualMonthly    = activeMonthly.reduce((s, r) => s + (r.actual   || 0), 0)
-  const totalBudgetedAnnual   = activeAnnual.reduce((s, r)  => s + (r.budgeted || 0), 0)
-  const totalActualAnnual     = activeAnnual.reduce((s, r)  => s + (r.actual   || 0), 0)
-  const totalBudgetedAnnualMo = totalBudgetedAnnual / 12
-  const totalActualAnnualMo   = totalActualAnnual   / 12
-  const totalBudgetedExpenses = totalBudgetedMonthly + totalBudgetedAnnualMo
-  const totalActualExpenses   = totalActualMonthly   + totalActualAnnualMo
-  const netBudgeted           = totalBudgetedIncome  - totalBudgetedExpenses
-  const netActual             = totalActualIncome    - totalActualExpenses
-  const savingsRateBudgeted   = totalBudgetedIncome > 0 ? Math.round((netBudgeted / totalBudgetedIncome) * 100) : 0
-  const savingsRateActual     = totalActualIncome   > 0 ? Math.round((netActual   / totalActualIncome)   * 100) : 0
-
-  // Disabled count excludes system category rows
-  const nonSystemMonthly = monthlyWithPeriod.filter(r => !isSystemCategory(r, categories))
-  const nonSystemAnnual  = annualWithPeriod.filter(r => !isSystemCategory(r, categories))
-  const disabledIncome   = incomeWithPeriod.filter(r => r.enabled === false).length
-  const disabledMonthly  = nonSystemMonthly.filter(r => r.enabled === false).length
-  const disabledAnnual   = nonSystemAnnual.filter(r => r.enabled === false).length
+  const totals = computeTotals({
+    income: incomeWithPeriod, monthly: monthlyWithPeriod,
+    annual: annualWithPeriod, annualForMonth, categories,
+  })
 
   return {
-    income: incomeWithPeriod, monthly: monthlyWithPeriod, annual: annualWithPeriod,
+    income: incomeWithPeriod, monthly: monthlyWithPeriod, annual: annualWithPeriod, annualForMonth,
     categories,
     loading: loading || (periods?.loading ?? false),
     error, reload: load,
@@ -319,13 +259,6 @@ export function useBudget(periods) {
     updateAnnual, addAnnual, deleteAnnual,
     updateCategory, addCategory, deleteCategory,
     ensureTransferItem,
-    totals: {
-      budgetedIncome: totalBudgetedIncome, actualIncome: totalActualIncome,
-      budgetedMonthly: totalBudgetedMonthly, actualMonthly: totalActualMonthly,
-      budgetedAnnual: totalBudgetedAnnual, actualAnnual: totalActualAnnual,
-      budgetedExpenses: totalBudgetedExpenses, actualExpenses: totalActualExpenses,
-      netBudgeted, netActual, savingsRateBudgeted, savingsRateActual,
-      disabledIncome, disabledMonthly, disabledAnnual,
-    },
+    totals,
   }
 }

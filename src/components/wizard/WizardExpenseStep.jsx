@@ -3,6 +3,7 @@ import { fmt } from '../../lib/format'
 import { groupByPayee } from '../../lib/transactionAnalysis'
 import { findBestMatch } from '../../lib/fuzzyMatch'
 import { randomCategoryColor } from '../../lib/transactionAnalysis'
+import { isTransferOrPayment } from '../../lib/transferDetection'
 import './WizardSteps.css'
 
 const CONFIDENCE_THRESHOLD = 0.6
@@ -32,8 +33,10 @@ export default function WizardExpenseStep({ transactions, categories, assignment
     if (globalSuggestions === null) return
     const debits = groupByPayee(transactions, 'debit')
 
-    // Match tier 1: global payee patterns (crowd-sourced, high confidence)
-    // Match tier 2: fuzzy match against category names
+    // Card payments and transfers first: they aren't spending, and counting
+    // them would count the card's purchases twice. Then what other users file
+    // this merchant under, then a fuzzy match on category names.
+    const transferCat = categories.find(c => c.is_system)
     const withMatches = debits.map(g => {
       const suggestion    = globalSuggestions.get(g.description)
       const globalCatName = suggestion?.category_name
@@ -41,7 +44,9 @@ export default function WizardExpenseStep({ transactions, categories, assignment
         ? categories.find(c => c.name === globalCatName)
         : null
 
-      const match = globalCat
+      const match = transferCat && isTransferOrPayment(g.description, -g.total)
+        ? { item: { id: transferCat.id, label: transferCat.name }, score: 1 }
+        : globalCat
         ? { item: { id: globalCat.id, label: globalCat.name }, score: 0.95 }
         : findBestMatch(g.description, categories.map(c => ({ id: c.id, label: c.name })), CONFIDENCE_THRESHOLD) ?? null
 

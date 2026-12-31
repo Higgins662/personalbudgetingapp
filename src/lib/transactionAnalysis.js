@@ -5,23 +5,40 @@
  */
 
 import { normalizePattern } from './fuzzyMatch'
+import { patternKey, canonicalizeKeys } from './cadence'
+
+/**
+ * Grouping for deposits. Looser than for charges: payroll descriptions carry
+ * a batch number that changes every time, and some banks add the account
+ * holder's name to some deposits and not others. Without this every paycheck
+ * looks like a different source.
+ * @returns {(tx) => string}
+ */
+export function depositKeys(deposits) {
+  const keyOf = t => patternKey(t.description) || normalizePattern(t.description)
+  const canonical = canonicalizeKeys(deposits.map(keyOf))
+  return t => canonical[keyOf(t)] ?? keyOf(t)
+}
 
 /**
  * Group transactions by normalized payee description.
  * Returns an array of payee groups sorted by total amount descending.
  *
  * @param {Array} transactions — raw transaction objects with { description, amount, date }
- * @param {'debit'|'credit'|'all'} direction
+ * @param {'debit'|'credit'} direction
  * @returns {Array} [{ key, description, count, total, avgPerOccurrence, dates, transactions }]
  */
-export function groupByPayee(transactions, direction = 'all') {
+export function groupByPayee(transactions, direction) {
   const map = {}
+  const keyOf = direction === 'credit'
+    ? depositKeys(transactions.filter(t => t.amount > 0))
+    : t => normalizePattern(t.description)
 
   for (const tx of transactions) {
     if (direction === 'debit'  && tx.amount >= 0) continue
     if (direction === 'credit' && tx.amount <= 0) continue
 
-    const key = normalizePattern(tx.description)
+    const key = keyOf(tx)
     if (!key) continue
 
     if (!map[key]) {
@@ -49,97 +66,16 @@ export function groupByPayee(transactions, direction = 'all') {
 }
 
 /**
- * Estimate which credit (positive) payee groups are likely recurring income.
- * Heuristic: appears more than once OR the amount is > $500 (likely a paycheck).
+ * Estimate which deposit groups are likely recurring income: more than one,
+ * or big enough to be a paycheck. A payee you also buy from is refunding you.
  * Returns each group tagged with `likelyIncome: true/false`.
  */
-export function tagLikelyIncome(creditGroups) {
+export function tagLikelyIncome(creditGroups, transactions = []) {
+  const paidTo = new Set(transactions.filter(t => t.amount < 0).map(t => patternKey(t.description)))
   return creditGroups.map(g => ({
     ...g,
-    likelyIncome: g.count > 1 || g.avgPerOccurrence >= 500,
+    likelyIncome: !paidTo.has(g.key) && (g.count > 1 || g.avgPerOccurrence >= 500),
   }))
-}
-
-/**
- * Given a list of debit payee groups with assigned category names,
- * collapse them into one row per category with combined totals.
- *
- * @param {Array} assignedGroups — [{ ...group, assignedCategoryId, assignedCategoryName }]
- * @param {Array} categories     — full category list for ordering
- * @returns {Array} [{ categoryId, categoryName, total, groups }]
- */
-export function collapseToCategories(assignedGroups, categories) {
-  const map = {}
-
-  for (const g of assignedGroups) {
-    if (!g.assignedCategoryId) continue
-    const id = g.assignedCategoryId
-    if (!map[id]) {
-      map[id] = {
-        categoryId:   id,
-        categoryName: g.assignedCategoryName,
-        total:        0,
-        groups:       [],
-      }
-    }
-    map[id].total  += g.total
-    map[id].groups.push(g)
-  }
-
-  // Sort by category sort_order
-  return Object.values(map).sort((a, b) => {
-    const ai = categories.findIndex(c => c.id === a.categoryId)
-    const bi = categories.findIndex(c => c.id === b.categoryId)
-    return ai - bi
-  })
-}
-
-/**
- * Calculate the number of months spanned by a set of transactions.
- * Used to convert import-period totals into monthly equivalents.
- * Returns at least 1 to avoid division by zero.
- */
-export function estimateMonths(transactions) {
-  const dated = transactions.filter(t => t.date).map(t => new Date(t.date))
-  if (dated.length < 2) return 1
-  dated.sort((a, b) => a - b)
-  const diffMs = dated.at(-1) - dated[0]
-  const diffMonths = diffMs / (1000 * 60 * 60 * 24 * 30.44)
-  return Math.max(1, Math.round(diffMonths * 10) / 10) // one decimal place
-}
-
-/**
- * Given category totals and a savings target percentage (0–50),
- * calculate the suggested budget per category.
- * Housing and Savings categories are excluded from the reduction.
- *
- * @param {Array}  categoryTotals  — [{ categoryId, categoryName, total }]
- * @param {number} months          — period the totals cover
- * @param {number} savingsPct      — 0–50, reduction percentage
- * @param {Object} overrides       — { [categoryId]: manualBudget }
- * @param {Array}  categories      — full category list (to identify Housing/Savings)
- * @returns {Object} { [categoryId]: suggestedBudget }
- */
-export function calculateBudgets(categoryTotals, months, savingsPct, overrides = {}, categories = []) {
-  const EXCLUDED_FROM_REDUCTION = ['Housing', 'Savings']
-  const result = {}
-
-  for (const cat of categoryTotals) {
-    if (overrides[cat.categoryId] !== undefined) {
-      result[cat.categoryId] = overrides[cat.categoryId]
-      continue
-    }
-
-    const monthlyAvg  = cat.total / months
-    const isExcluded  = EXCLUDED_FROM_REDUCTION.some(n =>
-      cat.categoryName?.toLowerCase().includes(n.toLowerCase()))
-    const reduction   = isExcluded ? 0 : savingsPct / 100
-    const suggested   = monthlyAvg * (1 - reduction)
-
-    result[cat.categoryId] = Math.floor(suggested) // round down to nearest dollar
-  }
-
-  return result
 }
 
 /**

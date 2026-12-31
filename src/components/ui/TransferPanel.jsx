@@ -27,11 +27,11 @@ export default function TransferPanel({ transfers, excluded, onExcludeAll, onTog
           <span className="transfer-panel-icon">🔄</span>
           <div>
             <div className="transfer-panel-title">
-              {transfers.length} transaction{transfers.length === 1 ? '' : 's'} look like credit card payments or transfers
+              {transfers.length} transaction{transfers.length === 1 ? ' looks like a credit card payment or transfer' : 's look like credit card payments or transfers'}
             </div>
             <div className="transfer-panel-sub">
               {allExcluded
-                ? 'All excluded — won\'t be imported'
+                ? 'All left out of your budget'
                 : excludedCount > 0
                   ? `${excludedCount} of ${transfers.length} excluded`
                   : 'None excluded yet — click "Exclude all" to skip them'}

@@ -60,7 +60,7 @@ src/
       PopoverPortal.jsx        — createPortal-based popover, escapes table overflow
       EditableCell.jsx         — click-to-edit inline cell
       GroupedExpenseSelect.jsx — select with optgroup for category-grouped assignment
-      FlagBadge.jsx            — over-budget warning chip from period rollover
+      FlagBadge.jsx            — warning chip for rows that ran well over last period
       TransferPanel.jsx        — collapsible panel for detected credit card payments
       ClearMonthModal.jsx      — two-click confirmation modal for clearing an import
       PeriodSelector.jsx       — MonthSelector and YearSelector navigation components
@@ -77,17 +77,22 @@ src/
     useGoals.js                — savings goals CRUD
     usePeriods.js              — period state, rollover, month/year navigation
     usePayeeRules.js           — personal payee rule management and learning
-    useGlobalPatterns.js       — anonymized global pattern read and contribute
+    useGlobalPatterns.js       — shared merchant categories: look up and contribute
     useReset.js                — clearMonth + softReset shared logic
   lib/
     supabase.js                — Supabase client
-    seed.js                    — seedCategories, seedFallbackBudget, seedFromTransactions
-    seedData.js                — 18 category definitions, fallback expense rows
-    csvParser.js               — CSV parsing, header detection, transaction extraction
+    setupPlan.js               — works out the first budget from statements (what setup shows and saves)
+    seed.js                    — saves that plan (create_budget), checks whether setup is done
+    seedData.js                — default categories
+    csvParser.js               — reads any bank's CSV: header, columns, sign, duplicates
+    fetchAll.js                — reads past the API's 1,000-row limit
+    periods.js                 — month and year arithmetic without time zones
+    budgetTotals.js            — dashboard totals, budget use, overspend
+    incomeMatch.js             — links deposits to income sources
+    merchantKey.js             — the only thing sent about a merchant (same rules as merchant_key() in SQL)
     fuzzyMatch.js              — text similarity matching + pattern normalization
-    transactionAnalysis.js     — groupByPayee, tagLikelyIncome, collapseToCategories,
-                                  calculateBudgets, estimateMonths, randomCategoryColor
-    transferDetection.js       — ~30 credit card payment / transfer detection patterns
+    transactionAnalysis.js     — groupByPayee, tagLikelyIncome, depositKeys, randomCategoryColor
+    transferDetection.js       — card payments and transfers between own accounts
     exportUtils.js             — toCSV, downloadFile, downloadZip via JSZip
     format.js                  — currency formatting
     goalSeedData.js            — 5 sample savings goals
@@ -102,8 +107,7 @@ src/
     AnnualPage.jsx             — yearly subscriptions with year selector
     GoalsPage.jsx              — savings goals card grid
     CategoriesPage.jsx         — category editor (system categories read-only)
-    ReconcilePage.jsx          — CSV import wizard + recent transactions
-    PayeesPage.jsx             — payee aggregation across all transactions
+    TransactionsPage.jsx       — ledger, review, and the monthly import
     SettingsPage.jsx           — export, reset, account deletion
 ```
 
@@ -121,7 +125,7 @@ bank_accounts       id, user_id, name, col_date, col_desc, col_amount, amount_si
 transactions        id, user_id, bank_account_id, date, description, amount,
                     matched_expense_id, matched_source, applied, ignored
 payee_rules         id, user_id, pattern, expense_item_id, hit_count
-global_payee_patterns  pattern, category_name, hit_count  (no user_id)
+global_pattern_votes  merchant_key, user_id, category_name, likely_annual  (one vote per user per merchant)
 savings_goals       id, user_id, name, type, target, saved, monthly, target_date, sort_order
 budget_periods      id, user_id, period_type, period_start, created_at
 period_items        id, period_id, user_id, item_id, item_type, budgeted, actual,
@@ -134,15 +138,18 @@ period_items        id, period_id, user_id, item_id, item_type, budgeted, actual
 |---|---|
 | `get_or_create_period(user_id, period_type, period_start)` | Auto-rolls periods forward, carries budgeted amounts, flags rows over 15% variance |
 | `ensure_period_item(user_id, item_id, item_type, frequency)` | Creates a period_items row for a newly-added item mid-period |
-| `apply_transactions_to_budget(user_id)` | Sums matched transactions into current period_items actuals, marks transactions applied |
-| `contribute_payee_pattern(pattern, category_name)` | Anonymous global pattern contribution, upserts hit count |
+| `create_budget(user_id, plan)` | First-time setup, all or nothing |
+| `apply_transactions_to_budget(user_id)` | Adds matched transactions to the month (or year) of their own date, marks them applied |
+| `reassign_transaction`, `reassign_income_transaction` | Move, unmatch or undo; the total follows the transaction |
+| `promote_to_annual(user_id, tx_id)`, `demote_annual_item(user_id, item_id)` | Track a payee as a yearly cost, or fold it back |
+| `contribute_payee_pattern(pattern, category_name)` | One vote per user per merchant; respects the Settings opt-out |
 | `delete_user_account(user_id)` | Deletes all user data and auth record atomically |
 | `clear_month_import(user_id, month_start)` | Deletes month's transactions, resets period_items actuals to 0 |
 | `soft_reset_budget(user_id)` | Wipes all financial data, keeps bank_accounts and auth |
 
 ### Export views
 
-`export_transactions`, `export_budget`, `export_goals`, `export_categories` — human-readable joins used by the data export feature. RLS on underlying tables ensures each view returns only the calling user's data.
+`export_transactions`, `export_budget`, `export_goals`, `export_categories` — human-readable joins used by the data export feature. They run as the caller (`security_invoker`), so row level security applies.
 
 ---
 
@@ -163,36 +170,18 @@ VITE_SUPABASE_ANON_KEY=sb_publishable_...
 
 Set both in Vercel → Project Settings → Environment Variables.
 
+### Tests and database changes
+
+```
+npm test
+```
+
+Database changes live in `supabase/migrations`. The tests load the structure of the live database (`tests/db/live-baseline.sql`), run every migration on top, and check the result, so nothing has to be tried out on real data. The older `supabase-*.sql` files in the repo root have drifted from production and are kept for history only.
+
 ### vercel.json (required)
 
-Without this file, direct URL navigation and page refreshes return 404:
-
-```json
-{
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
-}
-```
-
-### Database setup
-
-Run each SQL migration in order in Supabase → SQL Editor:
-
-1. Core schema — tables, RLS policies, grants
-2. `supabase-migration-budget-periods.sql`
-3. `supabase-migration-apply-to-period.sql`
-4. `supabase-migration-account-management.sql`
-5. `supabase-migration-transfer-category.sql`
-6. `supabase-migration-reset-functions.sql`
-
-### Deploy
-
-```bash
-git add .
-git commit -m "initial deploy"
-git push
-```
-
-Vercel detects the push and deploys automatically.
+- `rewrites`: without them, opening a page directly or refreshing returns 404.
+- `headers`: the Content-Security-Policy only lets the app talk to its own Supabase project. **If you point the app at a different project, change the two addresses in `connect-src`,** or every request will be blocked.
 
 ---
 

@@ -28,11 +28,11 @@ function amountFor(item, averagesByItemId) {
 export default function CalendarPage({ budget, periods, onTabChange }) {
   const {
     monthly = [], annual = [], income = [], categories = [], loading,
-    updateAnnual, updateIncome,
+    updateAnnual,
   } = budget
   const { averagesByItemId } = useCalendarAverages()
   const { patterns = [], loading: patternsLoading, setDueDay: setPatternDueDay } = useRecurringPatterns()
-  const { incomeStreams } = useIncomeDueDates(income, updateIncome)
+  const { incomeStreams } = useIncomeDueDates()
 
   // usePeriods seeds viewingMonth synchronously, but guard anyway since every
   // hook below must run unconditionally regardless of whether periods/budget
@@ -116,42 +116,23 @@ export default function CalendarPage({ budget, periods, onTabChange }) {
     for (const item of income) {
       if (item.enabled === false || isSystemCategory(item, categories)) continue
 
-      // Most paychecks are biweekly, so income is projected from its detected
-      // cycle rather than a day-of-month — that keeps a Thursday paycheck on
-      // Thursdays and shows all 2-3 of them in the month. Sources with no
-      // detected cadence fall back to a manually-set due day.
-      // A stored due_day wins for monthly sources (the user may have set it);
-      // for cycle-projected ones it's unused, since the dates come from the
-      // cadence rather than a day of the month.
-      const stream = incomeStreams[item.id]
-      const dates = stream
-        ? projectDatesInMonth({ ...stream, dueDay: item.due_day ?? stream.dueDay },
-                              viewYear, viewMonthIndex)
-        : (item.due_day
-            ? [new Date(viewYear, viewMonthIndex, clampDueDay(viewYear, viewMonthIndex, item.due_day))]
-            : [])
-
-      // Per-deposit amount from the transactions themselves. The period_items
-      // average would be the month's TOTAL income for this source, which for a
-      // biweekly paycheck is 2-3x what actually arrives on any one day.
-      const fallback = amountFor(item, averagesByItemId)
-      const amount = stream ? stream.avgAmount : fallback.amount
-      const isEstimate = stream ? false : fallback.isEstimate
-
-      for (const dueDate of dates) {
-        entries.push({
-          item: stream && dates.length > 1
-            ? { ...item, id: `${item.id}@${dueDate.getDate()}` }
-            : item,
-          itemType: 'income',
-          category: null,
-          dueDate,
-          amount,
-          isEstimate,
-          isDateEstimate: !!stream && stream.cycle !== 'monthly',
-          isPast: isCurrentMonth && dateOnly(dueDate) < today,
-          cycle: stream?.cycle,
-        })
+      // An income line has no due date of its own: it's a month's total. Its
+      // paydays are projected from past deposits, one stream per payer, so a
+      // Thursday paycheck stays on Thursdays and shows 2-3 times a month.
+      for (const [n, stream] of (incomeStreams[item.id] ?? []).entries()) {
+        for (const dueDate of projectDatesInMonth(stream, viewYear, viewMonthIndex)) {
+          entries.push({
+            item: { ...item, id: `${item.id}@${n}-${dueDate.getDate()}` },
+            itemType: 'income',
+            category: null,
+            dueDate,
+            amount: stream.avgAmount,
+            isEstimate: false,
+            isDateEstimate: stream.cycle !== 'monthly',
+            isPast: isCurrentMonth && dateOnly(dueDate) < today,
+            cycle: stream.cycle,
+          })
+        }
       }
     }
 
@@ -189,23 +170,8 @@ export default function CalendarPage({ budget, periods, onTabChange }) {
         })
       }
     }
-    for (const item of income) {
-      if (item.enabled === false || isSystemCategory(item, categories)) continue
-      // A source with a detected cadence needs nothing set — its dates are
-      // projected. Only ask about ones we couldn't work out from history.
-      if (incomeStreams[item.id]) continue
-      if (!item.due_day) {
-        list.push({
-          key: `income-${item.id}`,
-          label: item.label,
-          category: null,
-          dueDay: item.due_day, dueMonth: null, showDueMonth: false,
-          onSetDay: v => updateIncome(item.id, 'due_day', v), onSetMonth: null,
-        })
-      }
-    }
     return list
-  }, [patterns, annual, income, incomeStreams, categories, catById, categoryIdByExpenseItemId, setPatternDueDay, updateAnnual, updateIncome])
+  }, [patterns, annual, categories, catById, categoryIdByExpenseItemId, setPatternDueDay, updateAnnual])
 
   // ── Cash flow summary ────────────────────────────────────────────────────
   const summary = useMemo(() => {
@@ -284,7 +250,7 @@ export default function CalendarPage({ budget, periods, onTabChange }) {
             {isCurrentMonth ? 'Net Remaining' : 'Net This Month'}
           </div>
           <div className="sval" style={{ color: summary.net >= 0 ? 'var(--green)' : 'var(--red)' }}>
-            {summary.net >= 0 ? '+' : ''}{fmt(summary.net)}
+            {fmt(summary.net, { sign: true })}
           </div>
           <div className="ssub">income minus what's due</div>
         </div>

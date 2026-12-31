@@ -6,13 +6,16 @@ import { useGlobalPatterns } from '../hooks/useGlobalPatterns'
 import { useReset } from '../hooks/useReset'
 import { fmt } from '../lib/format'
 import { normalizePattern } from '../lib/fuzzyMatch'
-import { isTransferOrPayment } from '../lib/transferDetection'
 import { promoteToAnnual, demoteAnnualItem } from '../lib/annualConversion'
 import GroupedExpenseSelect from '../components/ui/GroupedExpenseSelect'
-import IncomeSelect from '../components/ui/IncomeSelect'
+import IncomeSelect, { refundTargets } from '../components/ui/IncomeSelect'
+import { incomeLinesFor, incomeLineName } from '../lib/incomeMatch'
 import ImportWizard from '../components/transactions/ImportWizard'
 import ClearMonthModal from '../components/ui/ClearMonthModal'
 import './TransactionsPage.css'
+
+/** Charges, and refunds filed against a category. Matches what the budget counts. */
+const isSpending = t => !t.ignored && (t.amount < 0 || !!t.matched_expense_id)
 
 export default function TransactionsPage({ budget, transactions: txHook, periods }) {
   const { user } = useAuth()
@@ -23,6 +26,7 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
   const { contribute } = useGlobalPatterns()
 
   const allExpenses = [...(monthly ?? []), ...(annual ?? [])]
+  const refunds     = refundTargets(allExpenses, categories)
 
   // The Transfers & Payments budget item is created on demand (see
   // useBudget.ensureTransferItem) — existing users were seeded without one,
@@ -58,13 +62,15 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
   })
 
   // ── Status sets ───────────────────────────────────────────────────────────
+  // Spending not yet in the budget, and deposits that have been filed but not
+  // added. A deposit nobody has filed isn't nagged about here.
   const isReviewable = useCallback(t =>
-    !t.ignored && t.amount < 0 && !isTransferOrPayment(t.description) && !t.applied,
+    !t.ignored && !t.applied && (t.amount < 0 || !!(t.matched_income_id || t.matched_expense_id)),
     [])
 
   const reviewCount = useMemo(() => transactions.filter(isReviewable).length, [transactions, isReviewable])
   const unappliedMatched = useMemo(() =>
-    transactions.filter(t => isReviewable(t) && t.matched_expense_id),
+    transactions.filter(t => isReviewable(t) && (t.matched_expense_id || t.matched_income_id)),
     [transactions, isReviewable])
 
   const activeChip = chip === 'auto' ? (reviewCount > 0 ? 'review' : 'all') : chip
@@ -98,12 +104,12 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
   const payeeSummary = useMemo(() => {
     const map = {}
     for (const tx of filtered) {
-      if (tx.ignored || tx.amount >= 0) continue
+      if (!isSpending(tx)) continue
       const key  = normalizePattern(tx.description)
       const item = allExpenses.find(e => e.id === tx.matched_expense_id)
       const cat  = categories?.find(c => c.id === item?.category_id)
       if (!map[key]) map[key] = { description: tx.description, total: 0, count: 0, category: cat?.name ?? '—' }
-      map[key].total += Math.abs(tx.amount)
+      map[key].total -= tx.amount
       map[key].count++
     }
     return Object.values(map).sort((a, b) => b.total - a.total)
@@ -116,6 +122,11 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
 
   // ── Row actions ───────────────────────────────────────────────────────────
   const setRowBusy = (id, v) => setBusy(b => ({ ...b, [id]: v }))
+
+  /** Take an amount back off the budget line it was added to. */
+  const takeOff = useCallback(tx => (tx.matched_income_id
+    ? supabase.rpc('reassign_income_transaction', { p_user_id: user.id, p_tx_id: tx.id, p_new_income_item_id: null })
+    : supabase.rpc('reassign_transaction', { p_user_id: user.id, p_tx_id: tx.id, p_new_expense_item_id: null })), [user])
 
   const handleReassign = useCallback(async (tx, newExpenseItemId, { isTransfer = false } = {}) => {
     setRowBusy(tx.id, true); setError('')
@@ -163,22 +174,20 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
 
   const handleMarkIncomeAs = useCallback(async (tx, reason) => {
     setRowBusy(tx.id, true); setError('')
-    if (tx.matched_income_id) {
-      await supabase.rpc('reassign_income_transaction', {
-        p_user_id: user.id, p_tx_id: tx.id, p_new_income_item_id: null,
-      })
+    const { error } = await takeOff(tx)
+    if (!error) {
+      await supabase
+        .from('transactions')
+        .update({ ignored: true, matched_source: reason, applied: false, matched_income_id: null, matched_expense_id: null })
+        .eq('id', tx.id).eq('user_id', user.id)
     }
-    const { error } = await supabase
-      .from('transactions')
-      .update({ ignored: true, matched_source: reason, applied: false })
-      .eq('id', tx.id).eq('user_id', user.id)
     if (error) setError(error.message)
-    else refreshAll()
+    refreshAll()
     setRowBusy(tx.id, false)
-  }, [user, refreshAll])
+  }, [user, takeOff, refreshAll])
 
   const handleCreateIncome = useCallback(async (tx, label) => {
-    const { error, data } = await addIncome({ label })
+    const { error, data } = await addIncome({ label, bank_account_id: tx.bank_account_id })
     if (error || !data) return null
     await handleReassignIncome(tx, data.id)
     return data.id
@@ -193,7 +202,7 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
       if (error) setError(error.message)
     } else {
       // Monthly → yearly: dedicated annual item for this payee
-      const newItemId = await promoteToAnnual(tx, matchedItem.id)
+      const newItemId = await promoteToAnnual(tx)
       if (newItemId) learnRule(tx.description, newItemId)
       else setError('Could not convert to yearly')
     }
@@ -211,21 +220,20 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
     setRowBusy(txId, false)
   }, [user, refreshAll])
 
+  // Undo keeps the match, so the row goes back to "pending" where it was filed.
   const handleUnapply = useCallback(async (tx) => {
-    setRowBusy(tx.id, true)
-    const keepItemId = tx.matched_expense_id
-    const { error } = await supabase.rpc('reassign_transaction', {
-      p_user_id: user.id, p_tx_id: tx.id, p_new_expense_item_id: null,
-    })
-    if (!error && keepItemId) {
+    setRowBusy(tx.id, true); setError('')
+    const { error } = await takeOff(tx)
+    if (error) setError(error.message)
+    else {
       await supabase
         .from('transactions')
-        .update({ matched_expense_id: keepItemId, applied: false })
-        .eq('id', tx.id)
+        .update({ matched_expense_id: tx.matched_expense_id, matched_income_id: tx.matched_income_id })
+        .eq('id', tx.id).eq('user_id', user.id)
     }
     refreshAll()
     setRowBusy(tx.id, false)
-  }, [user, refreshAll])
+  }, [user, takeOff, refreshAll])
 
   const handleBatchApply = useCallback(async () => {
     setApplying(true); setError('')
@@ -235,7 +243,10 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
     setApplying(false)
   }, [user, refreshAll])
 
-  const totalFiltered = filtered.reduce((s, t) => s + (t.amount < 0 ? Math.abs(t.amount) : 0), 0)
+  // What "clear month" is about to delete — that month only, not everything.
+  const monthTx = transactions.filter(t => t.date?.slice(0, 7) === periods?.viewingMonth?.slice(0, 7))
+
+  const totalFiltered = filtered.filter(isSpending).reduce((s, t) => s - t.amount, 0)
 
   // Only meaningful once the shown set actually spans more than one month —
   // e.g. filtered down to a single month, the average would just restate the total.
@@ -356,11 +367,11 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
         <div className="tbl-wrap">
           <table className="tx-table">
             <colgroup>
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '22%' }} />
               <col style={{ width: '9%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '28%' }} />
+              <col style={{ width: '21%' }} />
+              <col style={{ width: '9%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '25%' }} />
               <col style={{ width: '7%' }} />
               <col style={{ width: '18%' }} />
             </colgroup>
@@ -398,13 +409,16 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
                           <span className="spinner" style={{ width: 14, height: 14 }} />
                         ) : (
                           <IncomeSelect
-                            incomeItems={income}
-                            value={tx.matched_income_id ?? ''}
+                            incomeItems={incomeLinesFor(income, tx.bank_account_id, tx.matched_income_id)}
+                            suggestedName={incomeLineName(acct?.name ?? '')}
+                            refundTargets={refunds}
+                            value={tx.matched_income_id ?? tx.matched_expense_id ?? ''}
+                            onSelectRefund={id => handleReassign(tx, id)}
                             status={tx.ignored && ['refund', 'non_payroll_deposit'].includes(tx.matched_source) ? tx.matched_source : null}
                             onSelectIncome={id => handleReassignIncome(tx, id)}
                             onMarkAs={reason => handleMarkIncomeAs(tx, reason)}
                             onCreateIncome={label => handleCreateIncome(tx, label)}
-                            placeholder="Assign income source…"
+                            placeholder="What was this deposit?"
                           />
                         )
                       ) : tx.ignored ? (
@@ -453,7 +467,7 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
                             : (tx.matched_expense_id || tx.matched_income_id)
                               ? <span className="tx-status-badge pending">pending</span>
                               : <span className="tx-status-badge unmatched">unmatched</span>}
-                        {!tx.ignored && tx.amount < 0 && (
+                        {!tx.ignored && (tx.amount < 0 || tx.applied) && (
                           tx.applied ? (
                             <button className="tx-action-btn" disabled={rowBusy}
                               onClick={() => handleUnapply(tx)}>↩ Undo</button>
@@ -509,8 +523,8 @@ export default function TransactionsPage({ budget, transactions: txHook, periods
       {showClearModal && (
         <ClearMonthModal
           monthStart={periods?.viewingMonth ?? ''}
-          txCount={transactions.filter(t => !t.ignored).length}
-          totalAmount={transactions.filter(t => !t.ignored && t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0)}
+          txCount={monthTx.length}
+          totalAmount={monthTx.filter(t => !t.ignored && t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0)}
           clearing={clearingMonth}
           error={clearMonthError}
           onConfirm={() => clearMonth(periods?.viewingMonth)}

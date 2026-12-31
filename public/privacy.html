@@ -39,13 +39,13 @@
 <a class="back-link" href="/">&larr; Back to Veravo</a>
 
 <h1>Privacy Policy</h1>
-<p class="meta"><strong>Last updated:</strong> 07/07/2026<br>
+<p class="meta"><strong>Last updated:</strong> 12/30/2026<br>
 <strong>Effective date:</strong> 07/07/2026</p>
 
 <hr>
 
 <h2>Who We Are</h2>
-<p>Eric Higginbotham Digital ("we," "us," or "our") operates the Veravo personal finance application ("Veravo," "the app," or "the service") accessible at <a href="https://personalbudgetapp-phi.vercel.app/">https://personalbudgetapp-phi.vercel.app/</a>. We are the data controller responsible for your personal information.</p>
+<p>Eric Higginbotham Digital ("we," "us," or "our") operates the Veravo personal finance application ("Veravo," "the app," or "the service") accessible at <a href="https://veravo.app/">https://veravo.app/</a>. We are the data controller responsible for your personal information.</p>
 
 <p><strong>Contact:</strong><br>
 Eric Higginbotham Digital<br>
@@ -72,55 +72,43 @@ Email: <a href="mailto:admin@ehigg.com">admin@ehigg.com</a></p>
   <li><strong>Password</strong> — stored as a one-way cryptographic hash; we cannot read your password</li>
 </ul>
 
-<h3>Profile Information</h3>
-<p>During setup, you may optionally provide:</p>
-<ul>
-  <li>Your name</li>
-  <li>Household size</li>
-  <li>A financial goal description</li>
-</ul>
-<p>This information is used only to personalize your experience within the app. It is not shared with third parties or used for advertising.</p>
+<h3>Your Name</h3>
+<p>Setup asks for a first name so it can greet you. This is optional, stays in your browser, and is never saved.</p>
 
 <h3>Financial Data You Import</h3>
 <p>When you upload bank statement CSV files, we extract and store:</p>
 <ul>
   <li>Transaction dates</li>
-  <li>Transaction descriptions (merchant names)</li>
+  <li>Transaction descriptions, exactly as your bank wrote them</li>
   <li>Transaction amounts (positive/negative)</li>
   <li>The bank account label you assign (e.g., "Chase Checking")</li>
 </ul>
 <p><strong>We do not store raw CSV files.</strong> Files are parsed in your browser and discarded. Only the extracted transaction records are saved to our database.</p>
-<p>We do not collect, store, or have access to:</p>
+<p>Banks sometimes put part of an account or card number, a reference number, or the name of someone you paid into a transaction's description. If your statement contains these, they are saved with the transaction. Only you can see them in the app.</p>
+<p>We never ask for, and have no access to:</p>
 <ul>
-  <li>Bank account numbers</li>
-  <li>Routing numbers</li>
-  <li>Bank login credentials</li>
-  <li>Credit card numbers</li>
-  <li>Any information not explicitly contained in the CSV you upload</li>
+  <li>Your bank login or password</li>
+  <li>Your full bank account, routing, or card numbers</li>
+  <li>Anything at your bank beyond the file you choose to upload</li>
 </ul>
 
 <h3>Budget Data</h3>
 <p>We store the budget line items, categories, savings goals, and payment method labels you create within the app.</p>
 
-<h3>Payee Pattern Contributions</h3>
-<p>When you assign a merchant to a category during import, your assignment contributes to an anonymized shared dataset called "global payee patterns." This dataset contains only:</p>
+<h3>Shared Merchant Categories</h3>
+<p>Veravo can suggest a category for a merchant based on how other users filed it. To make that work, when you assign a merchant to a category we store:</p>
 <ul>
-  <li>A normalized merchant name string (e.g., "WHOLE FOODS")</li>
-  <li>A category name (e.g., "Food &amp; Groceries")</li>
-  <li>A count of how many times this pairing has been confirmed</li>
+  <li>Up to three words of the merchant's name (e.g., "WHOLE FOODS")</li>
+  <li>The category you chose (e.g., "Food &amp; Groceries")</li>
+  <li>Whether you marked it as a yearly cost</li>
+  <li>Your user ID, so each person counts once per merchant</li>
 </ul>
-<p><strong>No personally identifiable information is stored in this dataset.</strong> There is no user ID, no account reference, and no way to trace a contribution back to any individual. This data is used solely to improve automatic merchant matching for all users.</p>
-<p>You may opt out of contributing to global payee patterns at any time in your account settings. Opting out does not affect your personal matching rules, which remain private to your account.</p>
+<p>No amounts, dates, or full descriptions are included, and payments between people (such as Venmo or Zelle) are never sent. Other users never see who chose what: they only see a suggestion, and only for merchants that at least two people have filed.</p>
+<p>When you import a statement, the same short merchant names are sent to look up suggestions. Lookups are not saved in the app's database.</p>
+<p>You can turn sharing off in Settings at any time. That stops new contributions; earlier ones are deleted with your account, or sooner if you ask us. Turning it off does not affect your own matching rules, which are always private to you.</p>
 
 <h3>Usage Data</h3>
-<p>We may collect limited technical information to operate and improve the service:</p>
-<ul>
-  <li>Browser type and version</li>
-  <li>Device type (desktop, mobile, tablet)</li>
-  <li>Pages visited within the app</li>
-  <li>Error logs</li>
-</ul>
-<p>We do not use third-party advertising trackers. If we use analytics tools, we will update this policy to identify them and obtain appropriate consent.</p>
+<p>Veravo has no analytics and no advertising or tracking code, and loads no fonts or scripts from other companies' sites. Our hosting providers keep standard request logs (such as IP address, browser type, and the address requested) to run and protect the service. If we ever add analytics, we will update this policy to say so and obtain appropriate consent.</p>
 
 <hr>
 
@@ -130,8 +118,7 @@ Email: <a href="mailto:admin@ehigg.com">admin@ehigg.com</a></p>
 <tr><th>Data Type</th><th>Legal Basis</th></tr>
 <tr><td>Account data (email, password)</td><td>Contract — necessary to provide the service you signed up for</td></tr>
 <tr><td>Financial transaction data</td><td>Contract — core function of the budgeting service</td></tr>
-<tr><td>Profile information (name, household)</td><td>Legitimate interest — personalizing your experience</td></tr>
-<tr><td>Anonymized payee patterns</td><td>Legitimate interest — improving service accuracy for all users</td></tr>
+<tr><td>Shared merchant categories</td><td>Legitimate interest — improving service accuracy for all users</td></tr>
 <tr><td>Usage/technical data</td><td>Legitimate interest — operating and improving the service</td></tr>
 </table>
 
@@ -145,7 +132,7 @@ Email: <a href="mailto:admin@ehigg.com">admin@ehigg.com</a></p>
   <li>Match your transaction descriptions to budget categories</li>
   <li>Show you your spending history and budget comparisons</li>
   <li>Send you account-related emails (confirmation, password reset)</li>
-  <li>Improve automatic merchant matching through anonymized patterns</li>
+  <li>Suggest categories for merchants, based on how other users filed them</li>
   <li>Diagnose and fix technical issues</li>
 </ul>
 <p>We do not:</p>
@@ -185,9 +172,9 @@ Email: <a href="mailto:admin@ehigg.com">admin@ehigg.com</a></p>
   <li><strong>Account data</strong> — retained for the life of your account plus 30 days after deletion</li>
   <li><strong>Transaction records</strong> — retained for the life of your account plus 30 days after deletion</li>
   <li><strong>Budget data</strong> — retained for the life of your account plus 30 days after deletion</li>
-  <li><strong>Anonymized payee patterns</strong> — retained indefinitely as they contain no personal data</li>
+  <li><strong>Shared merchant categories</strong> — retained for the life of your account, and deleted with it</li>
 </ul>
-<p>When you delete your account, all personally identifiable data is permanently deleted from our systems within 30 days. Anonymized payee pattern contributions cannot be deleted because they contain no information that identifies you.</p>
+<p>When you delete your account, all personally identifiable data is permanently deleted from our systems within 30 days.</p>
 <p>If you would like us to delete your data before deleting your account, contact us at <a href="mailto:admin@ehigg.com">admin@ehigg.com</a>.</p>
 
 <hr>
@@ -197,7 +184,7 @@ Email: <a href="mailto:admin@ehigg.com">admin@ehigg.com</a></p>
 <ul>
   <li>All data is encrypted in transit using TLS 1.2 or higher</li>
   <li>All data is encrypted at rest using AES-256</li>
-  <li>Database access is restricted using Row Level Security — your data is isolated from other users at the database level and cannot be accessed by other users under any circumstances</li>
+  <li>Database access is restricted using Row Level Security — the database itself checks that every request is for your own data, so other users cannot read it</li>
   <li>Authentication is handled by Supabase Auth, which stores passwords as bcrypt hashes</li>
   <li>Access to production infrastructure is restricted to authorized personnel only</li>
 </ul>

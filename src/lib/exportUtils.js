@@ -57,14 +57,13 @@ export function downloadFile(content, filename, mimeType = 'text/csv') {
 
 /**
  * Trigger a download of a ZIP containing multiple CSV files.
- * Uses JSZip loaded from CDN — only imported when needed.
  *
  * @param {Array} files — [{ name: 'transactions.csv', content: '...' }]
  * @param {string} zipName
  */
 export async function downloadZip(files, zipName) {
-  // Dynamically load JSZip only when the user actually exports
-  const JSZip = (await import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm')).default
+  // Its own chunk, fetched only when the user actually exports
+  const { default: JSZip } = await import('jszip')
   const zip   = new JSZip()
 
   for (const file of files) {
