@@ -64,8 +64,13 @@ src/
       TransferPanel.jsx        — collapsible panel for detected credit card payments
       ClearMonthModal.jsx      — two-click confirmation modal for clearing an import
       PeriodSelector.jsx       — MonthSelector and YearSelector navigation components
+    banks/
+      BankPicker.jsx           — searchable list of banks, cards and credit unions
+      DownloadGuide.jsx        — dates, link to the bank, what to click there, drop the CSV
+      useFloatingWindow.js     — keeps those steps on top of the bank's page (Chrome, Edge, Firefox)
+      BankBadge.jsx            — the bank's icon (public/banks/), or initials if there isn't one
     wizard/
-      WizardCsvStep.jsx        — multi-bank CSV upload staging
+      WizardCsvStep.jsx        — setup's statements step: pick, download, check, repeat
       WizardIncomeStep.jsx     — income identification with transfer auto-detection
       WizardExpenseStep.jsx    — payee categorization with 4-column chip palette
       WizardBudgetStep.jsx     — savings slider + per-category budget overrides
@@ -84,6 +89,9 @@ src/
     setupPlan.js               — works out the first budget from statements (what setup shows and saves)
     seed.js                    — saves that plan (create_budget), checks whether setup is done
     seedData.js                — default categories
+    banks.js                   — every bank on the list: website, download steps, other names
+    downloadDates.js           — which dates to ask the bank for, from what's already saved
+    statementFile.js           — opens a downloaded file; explains PDFs and Excel workbooks
     csvParser.js               — reads any bank's CSV: header, columns, sign, duplicates
     fetchAll.js                — reads past the API's 1,000-row limit
     periods.js                 — month and year arithmetic without time zones

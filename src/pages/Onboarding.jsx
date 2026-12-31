@@ -45,18 +45,6 @@ const STEPS = [
   { label: 'Done' },
 ]
 
-// Fix #6 — bank-specific CSV export instructions
-const BANK_TIPS = [
-  { bank: 'Chase',           tip: 'Sign in → choose an account → Activity → Download Account Activity → select date range → CSV' },
-  { bank: 'Bank of America', tip: 'Sign in → Accounts → Download → choose date range → Comma Delimited (CSV)' },
-  { bank: 'Wells Fargo',     tip: 'Sign in → Accounts tab → Download Account Activity → select dates → Download (.csv)' },
-  { bank: 'Truist',          tip: 'Sign in → Account Activity → Export → CSV' },
-  { bank: 'Capital One',     tip: 'Sign in → account → Download Transactions → CSV' },
-  { bank: 'Citi',            tip: 'Sign in → Account Details → Download → CSV' },
-  { bank: 'US Bank',         tip: 'Sign in → Transactions → Download → CSV format' },
-  { bank: 'Other banks',     tip: 'Look for "Download," "Export," or "Account Activity" in your online banking. Choose CSV or Comma Separated Values format.' },
-]
-
 export default function Onboarding() {
   const { user } = useAuth()
   const { suggest: suggestCategories, contribute } = useGlobalPatterns()
@@ -68,9 +56,6 @@ export default function Onboarding() {
 
   // Only used to say hello at the end; never saved
   const [name,      setName]      = useState('')
-
-  // Fix #6 — CSV tip panel toggle
-  const [showCsvTip, setShowCsvTip] = useState(false)
 
   // Step 2 — CSV staging
   const [pendingBanks, setPendingBanks] = useState([])
@@ -232,37 +217,13 @@ export default function Onboarding() {
             </div>
           )}
 
-          {/* Step 2: Upload — fix #6: CSV export tip */}
+          {/* Step 2: Statements */}
           {step === 2 && (
             <div className="fadein">
               <div className="wiz-step-title">Upload your bank statements</div>
               <div className="wiz-step-hint">
-                Export a CSV from each bank or credit card you use. We'll analyze your
-                transactions to build your budget from real spending.
-              </div>
-
-              {/* Fix #6 — expandable CSV instructions */}
-              <div className="wiz-csv-tip">
-                <button
-                  className="wiz-csv-tip-toggle"
-                  onClick={() => setShowCsvTip(v => !v)}
-                >
-                  {showCsvTip ? '▲' : '▼'} How do I export a CSV from my bank?
-                </button>
-                {showCsvTip && (
-                  <div className="wiz-csv-tip-body fadein">
-                    {BANK_TIPS.map(({ bank, tip }) => (
-                      <div key={bank} className="wiz-csv-tip-row">
-                        <span className="wiz-csv-tip-bank">{bank}</span>
-                        <span className="wiz-csv-tip-text">{tip}</span>
-                      </div>
-                    ))}
-                    <p className="wiz-csv-tip-note">
-                      Tip: exporting 2–3 months of history gives Veravo a more accurate
-                      baseline than a single month.
-                    </p>
-                  </div>
-                )}
+                Pick each bank or card you use. We'll link you to its website and show
+                you how to download your transactions, then build your budget from them.
               </div>
 
               <WizardCsvStep

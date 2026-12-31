@@ -1,5 +1,5 @@
-import { useState, useRef, useMemo, useEffect } from 'react'
-import { readStatement, layoutFor, mappingProblem, extractTransactions, signature } from '../../lib/csvParser'
+import { useState, useMemo, useEffect } from 'react'
+import { layoutFor, mappingProblem, extractTransactions, signature } from '../../lib/csvParser'
 import { autoMatch } from '../../lib/fuzzyMatch'
 import { matchIncome, incomeLinesFor, incomeLineName } from '../../lib/incomeMatch'
 import { fmt } from '../../lib/format'
@@ -7,9 +7,15 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { usePayeeRules } from '../../hooks/usePayeeRules'
 import { useGlobalPatterns } from '../../hooks/useGlobalPatterns'
+import { bankForAccount } from '../../lib/banks'
+import { downloadDates, dateSpan, shortDate } from '../../lib/downloadDates'
+import { localDate } from '../../lib/periods'
 import { tagTransfers } from '../../lib/transferDetection'
 import { promoteToAnnual } from '../../lib/annualConversion'
 import ColumnMapper from './ColumnMapper'
+import BankBadge from '../banks/BankBadge'
+import BankPicker from '../banks/BankPicker'
+import DownloadGuide from '../banks/DownloadGuide'
 import GroupedExpenseSelect from '../ui/GroupedExpenseSelect'
 import IncomeSelect, { refundTargets } from '../ui/IncomeSelect'
 import TransferPanel from '../ui/TransferPanel'
@@ -35,11 +41,13 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
   const { rules: personalRules, learnRule }   = usePayeeRules()
   const { suggest: suggestCategories, contribute } = useGlobalPatterns()
 
-  const fileRef = useRef(null)
   const [stage,        setStage]        = useState('bank')
   const [selAcct,      setSelAcct]      = useState('')
   const [newAcctName,  setNewAcctName]  = useState('')
-  const [creatingNew,  setCreatingNew]  = useState(bankAccounts.length === 0)
+  const [creatingNew,  setCreatingNew]  = useState(false)
+  const [pickedBank,   setPickedBank]   = useState(null) // chosen from the list, for this import only
+  const [picking,      setPicking]      = useState(false) // the list is open
+  const [doneIds,      setDoneIds]      = useState(() => new Set()) // accounts imported since opening this
   const [statement,    setStatement]    = useState(null) // { headers, rows }
   const [colMap,       setColMap]       = useState(null)
   const [preview,        setPreview]        = useState([])
@@ -83,38 +91,48 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
       })
   }
 
-  // Already imported this period detection
-  const importedThisPeriod = useMemo(() => {
-    if (!periods?.viewingMonth || !transactions.length) return new Set()
-    const periodStart = periods.viewingMonth
-    const periodEnd   = periodStart.slice(0, 7) + '-31'
-    const imported    = new Set()
-    for (const tx of transactions) {
-      if (tx.date >= periodStart && tx.date <= periodEnd && tx.bank_account_id)
-        imported.add(tx.bank_account_id)
-    }
-    return imported
-  }, [transactions, periods?.viewingMonth])
+  // Where each account got to, the ones furthest behind first.
+  const today = localDate()
+  const accountList = useMemo(() => bankAccounts
+    .map(account => ({ account, dates: downloadDates(transactions, account.id, today) }))
+    .sort((a, b) => (a.dates.last ?? '').localeCompare(b.dates.last ?? '')),
+    [bankAccounts, transactions, today])
 
-  function handleConfirmBank() {
-    if (creatingNew && !newAcctName.trim()) { setError('Please name this bank account.'); return }
-    if (!creatingNew && !selAcct)           { setError('Please select a bank account.'); return }
+  const selected  = bankAccounts.find(b => b.id === selAcct)
+  const guideBank = pickedBank ?? (creatingNew ? null : bankForAccount(selected?.name))
+  const showPicker = picking || bankAccounts.length === 0
+  const nextUp    = accountList.find(({ account, dates }) => dates.stale && !doneIds.has(account.id))
+
+  /** Accounts at the same bank, so nobody adds one they already have. */
+  const sameBank = creatingNew && pickedBank
+    ? bankAccounts.filter(b => bankForAccount(b.name)?.id === pickedBank.id) : []
+
+  function chooseAccount(id) {
+    setCreatingNew(false); setSelAcct(id); setPickedBank(null); setPicking(false)
     setError(''); setStage('select')
   }
 
-  function handleFile(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    e.target.value = '' // so choosing the same file again still counts
-    const reader = new FileReader()
-    reader.onload = ev => {
-      const read = readStatement(ev.target.result)
-      if (!read.rows.length) { setError('That file has no transactions in it.'); return }
-      setStatement(read)
-      setColMap(layoutFor(read, creatingNew ? null : bankAccounts.find(b => b.id === selAcct)))
-      setStage('map'); setError('')
+  function handlePickBank({ bank, name }) {
+    setPickedBank(bank)
+    // Picking for an account that's already saved only changes which steps show.
+    if (!selAcct) { setCreatingNew(true); setNewAcctName(name) }
+    setPicking(false); setError(''); setStage('select')
+  }
+
+  function backToAccounts() {
+    setStage('bank'); setPicking(false); setCreatingNew(false); setSelAcct('')
+    setPickedBank(null); setNewAcctName(''); setError('')
+  }
+
+  function handleStatement(read) {
+    const name = newAcctName.trim()
+    if (creatingNew && !name) return 'Give this account a name first, then add the file again.'
+    if (creatingNew && bankAccounts.some(b => b.name.trim().toLowerCase() === name.toLowerCase())) {
+      return `You already have an account called ${name}. Give this one a different name so you can tell them apart, then add the file again.`
     }
-    reader.readAsText(file)
+    setStatement(read)
+    setColMap(layoutFor(read, creatingNew ? null : selected))
+    setStage('map'); setError('')
   }
 
   // Ids of system categories, so a rule learned from a manual
@@ -286,6 +304,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
       transfersExcluded: insertedRows.length - counted.length,
       duplicatesSkipped,
     })
+    setDoneIds(prev => new Set(prev).add(acctId))
     setStage('done')
   }
 
@@ -299,18 +318,18 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
     if (periods) periods.reload()
   }
 
+  function startNext(id) { reset(); chooseAccount(id) }
+
   function reset() {
-    setStage('bank'); setPreview([]); setPreviewOrder([]); setAttentionCount(0)
+    backToAccounts(); setPreview([]); setPreviewOrder([]); setAttentionCount(0)
     setTransfers([]); setExcludedTransfers(new Set())
     setStatement(null); setColMap(null)
-    setError(''); setNewAcctName(''); setSelAcct('')
     setImportResult(null); setApplyResult(null)
-    setCreatingNew(bankAccounts.length === 0)
   }
 
   if (budgetLoading || txLoading) return <div className="loading-center"><span className="spinner" /> Loading…</div>
 
-  const currentBankName = creatingNew ? newAcctName.trim() : bankAccounts.find(b => b.id === selAcct)?.name
+  const currentBankName = creatingNew ? newAcctName.trim() : selected?.name
   const ruleMatchCount  = preview.filter(t => t.matched_source === 'rule').length
   const fuzzyMatchCount = preview.filter(t => t.matched_source === 'fuzzy').length
   const suggestionCount = preview.filter(t => t.matched_source === 'global').length
@@ -329,7 +348,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
         <div className="rec-wizard-hdr">
           <StepDot n={1} active={stage === 'bank'}    done={stage !== 'bank'} label="Bank" />
           <div className="rec-line" />
-          <StepDot n={2} active={stage === 'select'}  done={['map','preview','done'].includes(stage)} label="Upload" />
+          <StepDot n={2} active={stage === 'select'}  done={['map','preview','done'].includes(stage)} label="Download" />
           <div className="rec-line" />
           <StepDot n={3} active={stage === 'map'}     done={['preview','done'].includes(stage)} label="Map" />
           <div className="rec-line" />
@@ -343,50 +362,65 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
         {/* Bank */}
         {stage === 'bank' && (
           <div className="rec-body fadein">
-            <p className="rec-map-hint">Select the bank account this statement is from, or add a new one.</p>
-            {bankAccounts.length > 0 && (
-              <div className="fg" style={{ marginBottom: '1rem' }}>
-                <label>Which bank is this statement from?</label>
-                <select value={creatingNew ? '__new__' : selAcct} onChange={e => {
-                  if (e.target.value === '__new__') { setCreatingNew(true); setSelAcct('') }
-                  else { setCreatingNew(false); setSelAcct(e.target.value) }
-                }}>
-                  <option value="">— Select a bank —</option>
-                  {bankAccounts.map(b => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}{importedThisPeriod.has(b.id) ? ' ✓ already imported this month' : ''}
-                    </option>
+            {showPicker ? (
+              <>
+                <p className="rec-map-hint">Which bank or card do you want to {selAcct ? 'see the steps for' : 'add'}?</p>
+                <BankPicker onPick={handlePickBank} autoFocus />
+                {bankAccounts.length > 0 && (
+                  <button className="btn btn-g" style={{ marginTop: '1rem' }} onClick={backToAccounts}>← Back</button>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="rec-map-hint">Which account are you updating? We’ll take you to its website and show you what to click.</p>
+                <div className="bank-list">
+                  {accountList.map(({ account, dates }) => (
+                    <button type="button" key={account.id} className="bank-row" onClick={() => chooseAccount(account.id)}>
+                      <BankBadge bank={bankForAccount(account.name)} name={account.name} />
+                      <span className="bank-row-text">
+                        <span className="bank-row-name">{account.name}</span>
+                        <span className="bank-row-sub">{dates.last ? `Saved up to ${shortDate(dates.last, today)}` : 'Nothing imported yet'}</span>
+                      </span>
+                      {dates.stale
+                        ? <span className="bank-row-go">Get {dateSpan(dates)}</span>
+                        : <span className="bank-row-ok">✓ Up to date</span>}
+                    </button>
                   ))}
-                  <option value="__new__">+ Add a new bank account</option>
-                </select>
-              </div>
+                </div>
+                <button className="btn btn-g" onClick={() => setPicking(true)}>+ Add a bank or card</button>
+              </>
             )}
-            {!creatingNew && selAcct && importedThisPeriod.has(selAcct) && (
-              <div className="alert alert-info" style={{ marginBottom: '1rem', fontSize: '.83rem' }}>
-                You've already imported a statement from this account this month. That's fine: anything already saved will be skipped.
-              </div>
-            )}
-            {(creatingNew || bankAccounts.length === 0) && (
-              <div className="fg" style={{ marginBottom: '1rem' }}>
-                <label>New bank account name</label>
-                <input value={newAcctName} onChange={e => setNewAcctName(e.target.value)} placeholder="e.g. Chase Checking" autoFocus />
-              </div>
-            )}
-            <button className="btn btn-p" onClick={handleConfirmBank}>Continue →</button>
           </div>
         )}
 
-        {/* Upload */}
-        {stage === 'select' && (
-          <div className="rec-body fadein">
-            <div className="alert alert-info" style={{ marginBottom: '1rem', fontSize: '.83rem' }}>Importing for <strong>{currentBankName}</strong></div>
-            <div className="rec-upload-area" onClick={() => fileRef.current?.click()}>
-              <div className="rec-upload-icon">📄</div>
-              <div className="rec-upload-label">Click to upload a CSV bank statement</div>
-              <div className="rec-upload-hint">Exported from your bank's website or app</div>
-              <input ref={fileRef} type="file" accept=".csv" onChange={handleFile} style={{ display: 'none' }} />
-            </div>
-            <button className="btn btn-g" style={{ marginTop: '1rem' }} onClick={() => setStage('bank')}>← Back</button>
+        {/* Download. Stays mounted on the next screen so its floating window can say to come back. */}
+        {(stage === 'select' || stage === 'map') && (
+          <div className={stage === 'select' ? 'rec-body fadein' : undefined}>
+            <DownloadGuide
+              bank={guideBank}
+              name={currentBankName || 'New account'}
+              dates={downloadDates(transactions, creatingNew ? null : selAcct, today)}
+              received={stage === 'map'}
+              onStatement={handleStatement}
+              onChangeBank={() => { setPicking(true); setStage('bank') }}
+            >
+              {creatingNew && (
+                <div className="fg">
+                  <label htmlFor="new-account-name">What to call it</label>
+                  <input id="new-account-name" value={newAcctName} onChange={e => setNewAcctName(e.target.value)} placeholder="e.g. Chase Checking" />
+                  {sameBank.length > 0 && (
+                    <p className="bank-row-sub" style={{ marginTop: '.4rem' }}>
+                      You already have {sameBank.map((b, i) => (
+                        <span key={b.id}>{i > 0 && ', '}<button type="button" className="bank-link" onClick={() => chooseAccount(b.id)}>{b.name}</button></span>
+                      ))}. Pick it if that’s the one you mean, or give this one a different name.
+                    </p>
+                  )}
+                </div>
+              )}
+            </DownloadGuide>
+            {stage === 'select' && (
+              <button className="btn btn-g" style={{ marginTop: '1rem' }} onClick={backToAccounts}>← Back</button>
+            )}
           </div>
         )}
 
@@ -569,7 +603,10 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
                   </div>
                 )}
                 <div className="btn-row">
-                  <button className="btn btn-p" onClick={onClose}>✓ Done</button>
+                  {nextUp && (
+                    <button className="btn btn-p" onClick={() => startNext(nextUp.account.id)}>Next: {nextUp.account.name} →</button>
+                  )}
+                  <button className={`btn ${nextUp ? 'btn-g' : 'btn-p'}`} onClick={onClose}>✓ Done</button>
                   <button className="btn btn-g" onClick={reset}>Import another statement</button>
                 </div>
               </div>

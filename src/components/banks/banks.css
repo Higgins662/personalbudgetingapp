@@ -1,0 +1,121 @@
+/* Bank picker, download guide and its floating window */
+
+.bank-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 9px; flex-shrink: 0;
+  font-weight: 700; letter-spacing: .01em; line-height: 1;
+}
+.bank-badge-md { width: 34px; height: 34px; font-size: .78rem; }
+.bank-badge-lg { width: 42px; height: 42px; font-size: .92rem; }
+.bank-badge-icon { background: #fff; border: 1px solid var(--border); }
+.bank-badge-icon img { width: 68%; height: 68%; object-fit: contain; border-radius: 3px; }
+.bank-tone-0 { background: #dfe8f7; color: #1a3a6b; }
+.bank-tone-1 { background: #dcf1e5; color: #14563a; }
+.bank-tone-2 { background: #f6e9c8; color: #6d5006; }
+.bank-tone-3 { background: #ebe0f5; color: #4a1a6b; }
+.bank-tone-4 { background: #f6dfda; color: #7d2417; }
+.bank-tone-5 { background: #dcebee; color: #17505c; }
+.bank-badge-add { background: var(--card2); color: var(--ink2); border: 1px dashed var(--border2); font-size: 1.1rem; font-weight: 500; }
+
+.bank-link {
+  background: none; border: 0; padding: 0; font: inherit; color: var(--blue);
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+
+/* Rows: accounts you already have, and search results */
+.bank-row {
+  display: flex; align-items: center; gap: .75rem; width: 100%;
+  padding: .6rem .7rem; text-align: left; font: inherit; color: inherit;
+  background: transparent; border: 0; border-bottom: 1px solid var(--border); cursor: pointer;
+}
+.bank-row:last-child { border-bottom: 0; }
+.bank-row:hover { background: var(--blue-lt); }
+.bank-row-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .1rem; }
+.bank-row-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.bank-row-sub  { font-size: .8rem; color: var(--ink3); line-height: 1.45; }
+.bank-row-go   { font-size: .82rem; font-weight: 600; color: var(--blue); flex-shrink: 0; }
+.bank-row-ok   { font-size: .8rem; color: #14563a; flex-shrink: 0; }
+
+.bank-list { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; margin-bottom: 1rem; background: var(--card); }
+
+/* Picker */
+.bank-search {
+  width: 100%; padding: .7rem .9rem; font: inherit; font-size: 1rem; color: var(--ink);
+  background: var(--card); border: 1px solid var(--border2); border-radius: var(--radius-sm);
+  margin-bottom: .9rem;
+}
+.bank-search:focus { outline: 2px solid var(--blue-bd); border-color: var(--blue); }
+
+.bank-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .6rem; }
+.bank-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .45rem;
+  padding: .85rem .4rem .75rem; min-height: 104px; font: inherit; color: var(--ink);
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer;
+}
+.bank-tile:hover { border-color: var(--blue); background: var(--blue-lt); }
+.bank-tile-name { font-size: .83rem; font-weight: 600; text-align: center; line-height: 1.25; }
+.bank-all-toggle { margin-top: .85rem; font-size: .86rem; }
+
+.bank-results { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); max-height: 340px; overflow-y: auto; }
+.bank-results-all { margin-top: .75rem; max-height: 420px; }
+.bank-kind {
+  position: sticky; top: 0; margin: 0; padding: .45rem .7rem; font-size: .8rem; font-weight: 700;
+  color: var(--ink2); background: var(--card2); border-bottom: 1px solid var(--border);
+}
+
+.bank-row:focus-visible, .bank-tile:focus-visible, .bank-link:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+
+/* Guide */
+.bank-guide { display: flex; flex-direction: column; gap: 1rem; max-width: 620px; }
+.bank-guide-hdr { display: flex; align-items: center; gap: .8rem; }
+.bank-guide-name { font-size: 1.08rem; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.bank-guide p { margin: 0; }
+
+.bank-dates {
+  display: flex; flex-direction: column; gap: .15rem; padding: .75rem .9rem;
+  background: var(--card2); border-radius: var(--radius-sm);
+}
+.bank-dates-label { font-size: .8rem; color: var(--ink3); }
+.bank-dates strong { font-size: 1.05rem; color: var(--ink); }
+
+.bank-open { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: -.5rem; }
+.bank-open .btn, .bank-float .btn { text-decoration: none; }
+.bank-open-none { font-size: .9rem; color: var(--ink2); }
+
+.bank-steps { display: flex; flex-direction: column; gap: .6rem; font-size: .92rem; line-height: 1.5; color: var(--ink2); }
+.bank-steps ol { margin: 0; padding-left: 1.35rem; display: flex; flex-direction: column; gap: .45rem; }
+.bank-steps li::marker { font-weight: 700; color: var(--ink3); }
+.bank-steps li strong { color: var(--ink); }
+.bank-note { font-size: .86rem; color: var(--ink2); margin: 0; }
+
+.bank-drop {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: .2rem;
+  padding: 1.6rem 1rem; text-align: center; cursor: pointer;
+  border: 2px dashed var(--border2); border-radius: var(--radius); background: var(--card2);
+}
+.bank-drop:hover, .bank-drop.over { border-color: var(--blue); background: var(--blue-lt); }
+.bank-drop:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bank-drop-main { font-weight: 600; color: var(--ink); }
+.bank-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+
+.bank-phone-note { display: none; font-size: .86rem; color: var(--ink2); }
+@media (pointer: coarse) { .bank-phone-note { display: block; } }
+
+/* The floating window */
+.bank-float-body { margin: 0; background: var(--card); overflow-y: auto; }
+.bank-float { display: flex; flex-direction: column; gap: .8rem; padding: .9rem 1rem 1rem; min-height: 100vh; }
+.bank-float p { margin: 0; }
+.bank-float .btn { justify-content: center; }
+.bank-float-hdr { display: flex; justify-content: space-between; gap: .75rem; font-size: .9rem; color: var(--ink2); }
+.bank-float-hdr strong { color: var(--ink); overflow-wrap: anywhere; }
+.bank-float .bank-steps { font-size: .87rem; }
+.bank-float .bank-drop { padding: 1rem .75rem; margin-top: auto; }
+.bank-float-done { margin: auto 0; display: flex; flex-direction: column; gap: .7rem; text-align: center; }
+
+@media (max-width: 480px) {
+  .bank-grid { grid-template-columns: repeat(3, 1fr); gap: .45rem; }
+  .bank-tile { padding: .7rem .25rem .6rem; min-height: 96px; }
+  .bank-tile-name { font-size: .77rem; }
+  .bank-row { flex-wrap: wrap; row-gap: .2rem; }
+  .bank-row-go, .bank-row-ok { flex-basis: 100%; padding-left: calc(34px + .75rem); }
+}

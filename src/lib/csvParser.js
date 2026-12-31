@@ -43,8 +43,8 @@ function detectDelimiter(text) {
   return [',', ';', '\t'].reduce((best, d) => (count(d) > count(best) ? d : best), ',')
 }
 
-const DATE_HEADER   = /\bdate\b/i
-const AMOUNT_HEADER = /amount|debit|credit|withdrawal|deposit|charge|\bpaid\b/i
+const DATE_HEADER   = /\bdate(time)?\b/i
+const AMOUNT_HEADER = /amount|debit|credit|withdrawal|deposit|charge|\bpaid\b|^(gross|net)$/i
 
 const looksLikeData = record =>
   record.some(c => parseDate(c)) && record.some(c => /\d/.test(c) && !parseDate(c) && !isNaN(parseAmount(c)))
@@ -170,11 +170,11 @@ function splitColumns(headers) {
 export function guessColMap(headers, rows = []) {
   const find = (...res) => { for (const re of res) { const h = headers.find(h => re.test(h)); if (h) return h } return '' }
   const split = splitColumns(headers)
-  const amountCol = split?.debit ?? find(/amount/i, /debit|withdrawal/i)
+  const amountCol = split?.debit ?? find(/amount/i, /debit|withdrawal/i, /^net$/i, /^gross$/i)
 
   const map = {
     dateCol:   find(/transaction date|trans\.? date/i, DATE_HEADER, /date/i),
-    descCol:   find(/description|\bdesc\b/i, /payee|merchant|narrative|details/i, /memo|\bname\b/i),
+    descCol:   find(/description|\bdesc\b/i, /payee|merchant|narrative|details/i, /memo|\bname\b/i, /^notes?$/i),
     amountCol,
     creditCol: split?.credit ?? '',
     amountSign: split ? 'split' : 'negative',
@@ -187,15 +187,19 @@ export function guessColMap(headers, rows = []) {
  * Which way round is a single amount column? Checking accounts show spending
  * as negative; several card issuers show it as positive.
  *
- * A card payment settles it: it always runs opposite to purchases. Without
- * one, a file that is nearly all positive is a card's purchase list, unless
+ * A column that says which rows are purchases settles it. So does a card
+ * payment, which always runs opposite to purchases. Without either, a file that is nearly all positive is a card's purchase list, unless
  * the positives look like deposits.
  */
 export function guessSign(rows, { descCol, amountCol }) {
+  const typeCol = Object.keys(rows[0] ?? {}).find(h => /\btype$/i.test(h))
   const parsed = rows
-    .map(r => ({ desc: r[descCol] ?? '', n: parseAmount(r[amountCol]) }))
+    .map(r => ({ desc: r[descCol] ?? '', n: parseAmount(r[amountCol]), bought: /^(purchase|sale)$/i.test(r[typeCol] ?? '') }))
     .filter(r => !isNaN(r.n) && r.n !== 0)
   if (!parsed.length) return 'negative'
+
+  const bought = parsed.filter(r => r.bought)
+  if (bought.length) return bought.filter(r => r.n > 0).length > bought.length / 2 ? 'positive' : 'negative'
 
   const others = parsed.filter(r => !isCardPayment(r.desc))
   const positive = others.filter(r => r.n > 0).length
