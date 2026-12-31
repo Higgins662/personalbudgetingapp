@@ -1,13 +1,19 @@
-import { useState, useRef } from 'react'
-import { readStatement, extractTransactions, mappingProblem } from '../../lib/csvParser'
+import { useState } from 'react'
+import { extractTransactions, mappingProblem } from '../../lib/csvParser'
+import { bankForAccount } from '../../lib/banks'
+import { downloadDates } from '../../lib/downloadDates'
+import { localDate } from '../../lib/periods'
 import ColumnMapper from '../transactions/ColumnMapper'
+import BankBadge from '../banks/BankBadge'
+import BankPicker from '../banks/BankPicker'
+import DownloadGuide from '../banks/DownloadGuide'
 
 /**
- * Step 4 of the setup wizard: upload one or more bank statement CSVs.
+ * The setup wizard's statements step: one or more bank statement CSVs.
  *
  * Unlike a single-file upload, this lets the user:
- *   1. Name a bank account ("Chase Checking")
- *   2. Upload its CSV, map columns
+ *   1. Pick a bank or card from the list
+ *   2. Follow the steps to download its CSV, drop it in, check the columns
  *   3. See it added to a running list of "pending banks"
  *   4. Repeat for as many banks as they have, or click "Continue" when done
  *
@@ -17,9 +23,8 @@ import ColumnMapper from '../transactions/ColumnMapper'
  *   onRemoveBank   — (index) => void
  */
 export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank }) {
-  const fileRef = useRef(null)
-
-  const [stage, setStage] = useState('name') // 'name' | 'upload' | 'map'
+  const [stage, setStage] = useState('pick') // 'pick' | 'download' | 'map'
+  const [bank, setBank] = useState(null) // from the bank list, or null if it isn't on it
   const [bankName, setBankName] = useState('')
   const [csvFile, setCsvFile] = useState(null)
   const [statement, setStatement] = useState(null) // { headers, rows }
@@ -27,26 +32,26 @@ export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank })
   const [error, setError] = useState('')
 
   function resetForm() {
-    setStage('name'); setBankName(''); setCsvFile(null)
+    setStage('pick'); setBank(null); setBankName(''); setCsvFile(null)
     setStatement(null); setColMap(null)
     setError('')
   }
 
-  function handleFile(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    e.target.value = '' // so choosing the same file again still counts
-    const reader = new FileReader()
-    reader.onload = ev => {
-      const read = readStatement(ev.target.result)
-      if (!read.rows.length) { setError('That file has no transactions in it.'); return }
-      setCsvFile(file)
-      setStatement(read)
-      setColMap(read.colMap)
-      setStage('map')
-      setError('')
+  function handlePick({ bank, name }) {
+    setBank(bank); setBankName(name); setError(''); setStage('download')
+  }
+
+  function handleStatement(read, file) {
+    const name = bankName.trim()
+    if (!name) return 'Give this account a name first, then add the file again.'
+    if (pendingBanks.some(b => b.name.toLowerCase() === name.toLowerCase())) {
+      return `You’ve already added ${name}. Give this one a different name so you can tell them apart, then add the file again.`
     }
-    reader.readAsText(file)
+    setCsvFile(file)
+    setStatement(read)
+    setColMap(read.colMap)
+    setStage('map')
+    setError('')
   }
 
   function handleAddThisBank() {
@@ -73,7 +78,7 @@ export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank })
         <div className="wiz-bank-list">
           {pendingBanks.map((b, i) => (
             <div key={i} className="wiz-bank-chip">
-              <span className="wiz-bank-chip-icon">🏦</span>
+              <BankBadge name={bankForAccount(b.name)?.name ?? b.name} />
               <div className="wiz-bank-chip-info">
                 <span className="wiz-bank-chip-name">{b.name}</span>
                 <span className="wiz-bank-chip-sub">
@@ -89,42 +94,35 @@ export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank })
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {/* ── Stage: name the bank ── */}
-      {stage === 'name' && (
-        <div className="wiz-bank-add fadein">
-          <div className="fg" style={{ marginBottom: '.85rem' }}>
-            <label>Bank or card name</label>
-            <input
-              value={bankName}
-              onChange={e => setBankName(e.target.value)}
-              placeholder="e.g. Chase Checking, Wells Fargo Visa"
-              autoFocus
-            />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button
-              className="btn btn-p"
-              disabled={!bankName.trim()}
-              onClick={() => { setStage('upload') }}
-            >
-              Continue →
-            </button>
-          </div>
+      {/* ── Stage: pick the bank ── */}
+      {stage === 'pick' && (
+        <div className="fadein" style={{ marginBottom: '1rem' }}>
+          <BankPicker onPick={handlePick} />
         </div>
       )}
 
-      {/* ── Stage: upload CSV for this bank ── */}
-      {stage === 'upload' && (
-        <div className="fadein">
-          <div className="wiz-csv-zone" onClick={() => fileRef.current?.click()}>
-            <div className="wiz-csv-zone-icon">📂</div>
-            <div className="wiz-csv-zone-lbl">Upload CSV for {bankName}</div>
-            <div className="wiz-csv-zone-hint">Exported from your bank's website or app</div>
-            <input ref={fileRef} type="file" accept=".csv" onChange={handleFile} style={{ display: 'none' }} />
-          </div>
-          <div className="btn-row" style={{ justifyContent: 'space-between' }}>
-            <button className="btn btn-g" onClick={() => setStage('name')}>← Back</button>
-          </div>
+      {/* ── Stage: download its CSV. Stays mounted on the next one so its
+             floating window can say to come back. ── */}
+      {(stage === 'download' || stage === 'map') && (
+        <div className={stage === 'download' ? 'fadein' : undefined}>
+          <DownloadGuide
+            bank={bank}
+            name={bankName.trim() || 'New account'}
+            dates={downloadDates([], null, localDate())}
+            received={stage === 'map'}
+            onStatement={handleStatement}
+            onChangeBank={() => setStage('pick')}
+          >
+            <div className="fg">
+              <label htmlFor="setup-account-name">What to call it</label>
+              <input id="setup-account-name" value={bankName} onChange={e => setBankName(e.target.value)} placeholder="e.g. Chase Checking" />
+            </div>
+          </DownloadGuide>
+          {stage === 'download' && (
+            <div className="btn-row" style={{ marginTop: '1rem' }}>
+              <button className="btn btn-g" onClick={() => setStage('pick')}>← Back</button>
+            </div>
+          )}
         </div>
       )}
 
@@ -137,15 +135,15 @@ export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank })
           </p>
           <ColumnMapper headers={statement.headers} rows={statement.rows} colMap={colMap} onChange={setColMap} />
           <div className="btn-row" style={{ justifyContent: 'space-between' }}>
-            <button className="btn btn-g" onClick={() => setStage('upload')}>← Back</button>
+            <button className="btn btn-g" onClick={() => setStage('download')}>← Back</button>
             <button className="btn btn-p" onClick={handleAddThisBank}>Add this bank →</button>
           </div>
         </div>
       )}
 
       {/* Add another bank prompt, shown after at least one is staged and form is idle */}
-      {pendingBanks.length > 0 && stage === 'name' && !bankName && (
-        <p className="wiz-add-another-hint">Add another bank above, or continue to the next step when you're done.</p>
+      {pendingBanks.length > 0 && stage === 'pick' && (
+        <p className="wiz-add-another-hint">Add another bank or card above, or continue to the next step when you're done.</p>
       )}
     </div>
   )
