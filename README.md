@@ -68,7 +68,7 @@ src/
       BankPicker.jsx           — searchable list of banks, cards and credit unions
       DownloadGuide.jsx        — dates, link to the bank, what to click there, drop the CSV
       useFloatingWindow.js     — keeps those steps on top of the bank's page (Chrome, Edge, Firefox)
-      BankBadge.jsx            — initials in a coloured circle (no logos)
+      BankBadge.jsx            — the bank's icon (public/banks/), or initials if there isn't one
     wizard/
       WizardCsvStep.jsx        — setup's statements step: pick, download, check, repeat
       WizardIncomeStep.jsx     — income identification with transfer auto-detection

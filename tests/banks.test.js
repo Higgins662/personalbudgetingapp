@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { readdirSync } from 'node:fs'
 import { BANKS, POPULAR, KINDS, banksOfKind, searchBanks, bankForAccount, stepsFor, GENERIC_STEPS } from '../src/lib/banks'
 import { downloadDates, dateSpan, shortDate, addDays, daysBetween } from '../src/lib/downloadDates'
 import { openStatement } from '../src/lib/statementFile'
@@ -21,6 +22,11 @@ describe('the bank list', () => {
       expect(b.site).toMatch(/^([a-z0-9-]+\.)+[a-z]{2,}$/)
       expect(url.search + url.hash + url.username + url.port).toBe('')
     }
+  })
+  it('has an icon file for every bank that says it has one, and no spares', () => {
+    const files = readdirSync(new URL('../public/banks', import.meta.url)).sort()
+    expect(files).toEqual(BANKS.filter(b => b.icon).map(b => `${b.id}.png`).sort())
+    for (const b of POPULAR) expect(b.icon, b.name).toBeTruthy()
   })
   it('puts every institution under a heading', () => {
     expect(KINDS.reduce((n, k) => n + banksOfKind(k.id).length, 0)).toBe(BANKS.length)

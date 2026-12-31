@@ -78,7 +78,7 @@ export default function WizardCsvStep({ pendingBanks, onAddBank, onRemoveBank })
         <div className="wiz-bank-list">
           {pendingBanks.map((b, i) => (
             <div key={i} className="wiz-bank-chip">
-              <BankBadge name={bankForAccount(b.name)?.name ?? b.name} />
+              <BankBadge bank={bankForAccount(b.name)} name={b.name} />
               <div className="wiz-bank-chip-info">
                 <span className="wiz-bank-chip-name">{b.name}</span>
                 <span className="wiz-bank-chip-sub">

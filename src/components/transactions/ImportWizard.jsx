@@ -376,7 +376,7 @@ export default function ImportWizard({ budget, transactions: txHook, periods, on
                 <div className="bank-list">
                   {accountList.map(({ account, dates }) => (
                     <button type="button" key={account.id} className="bank-row" onClick={() => chooseAccount(account.id)}>
-                      <BankBadge name={bankForAccount(account.name)?.name ?? account.name} />
+                      <BankBadge bank={bankForAccount(account.name)} name={account.name} />
                       <span className="bank-row-text">
                         <span className="bank-row-name">{account.name}</span>
                         <span className="bank-row-sub">{dates.last ? `Saved up to ${shortDate(dates.last, today)}` : 'Nothing imported yet'}</span>

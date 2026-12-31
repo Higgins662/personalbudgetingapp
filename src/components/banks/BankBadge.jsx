@@ -1,7 +1,5 @@
-/**
- * Initials in a coloured circle. Not the bank's logo: those are trademarks,
- * and loading them would tell another site which bank someone uses.
- */
+import { useState } from 'react'
+
 const TONES = 6
 
 function initials(name) {
@@ -11,7 +9,18 @@ function initials(name) {
   return main.length > 1 ? (main[0][0] + main[1][0]).toUpperCase() : (main[0] ?? '?').slice(0, 2)
 }
 
-export default function BankBadge({ name, size = 'md' }) {
-  const tone = [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % TONES
-  return <span className={`bank-badge bank-badge-${size} bank-tone-${tone}`} aria-hidden="true">{initials(name)}</span>
+/** The bank's own icon, or coloured initials when there isn't one or it isn't on the list. */
+export default function BankBadge({ bank = null, name, size = 'md' }) {
+  const [broken, setBroken] = useState(null) // the icon that failed to load, if one did
+  const label = bank?.name ?? name
+
+  if (bank?.icon && bank.icon !== broken) {
+    return (
+      <span className={`bank-badge bank-badge-${size} bank-badge-icon`} aria-hidden="true">
+        <img src={bank.icon} alt="" loading="lazy" decoding="async" onError={() => setBroken(bank.icon)} />
+      </span>
+    )
+  }
+  const tone = [...label].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % TONES
+  return <span className={`bank-badge bank-badge-${size} bank-tone-${tone}`} aria-hidden="true">{initials(label)}</span>
 }

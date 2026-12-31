@@ -49,7 +49,7 @@ export default function BankPicker({ onPick, autoFocus = false }) {
           <div className="bank-grid">
             {POPULAR.map(b => (
               <button type="button" key={b.id} className="bank-tile" onClick={() => pick(b)}>
-                <BankBadge name={b.name} size="lg" />
+                <BankBadge bank={b} size="lg" />
                 <span className="bank-tile-name">{b.name}</span>
               </button>
             ))}
@@ -76,7 +76,7 @@ export default function BankPicker({ onPick, autoFocus = false }) {
 function BankRow({ bank, onPick }) {
   return (
     <button type="button" className="bank-row" onClick={() => onPick(bank)}>
-      <BankBadge name={bank.name} />
+      <BankBadge bank={bank} />
       <span className="bank-row-text">
         <span className="bank-row-name">{bank.name}</span>
         <span className="bank-row-sub">{bank.domain}</span>

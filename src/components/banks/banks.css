@@ -2,11 +2,13 @@
 
 .bank-badge {
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 50%; flex-shrink: 0;
+  border-radius: 9px; flex-shrink: 0;
   font-weight: 700; letter-spacing: .01em; line-height: 1;
 }
 .bank-badge-md { width: 34px; height: 34px; font-size: .78rem; }
 .bank-badge-lg { width: 42px; height: 42px; font-size: .92rem; }
+.bank-badge-icon { background: #fff; border: 1px solid var(--border); }
+.bank-badge-icon img { width: 68%; height: 68%; object-fit: contain; border-radius: 3px; }
 .bank-tone-0 { background: #dfe8f7; color: #1a3a6b; }
 .bank-tone-1 { background: #dcf1e5; color: #14563a; }
 .bank-tone-2 { background: #f6e9c8; color: #6d5006; }

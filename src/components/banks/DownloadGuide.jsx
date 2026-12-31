@@ -60,7 +60,7 @@ export default function DownloadGuide({ bank, name, dates, received = false, onS
       {!received && (
         <div className="bank-guide">
           <div className="bank-guide-hdr">
-            <BankBadge name={bank?.name ?? name} size="lg" />
+            <BankBadge bank={bank} name={name} size="lg" />
             <div className="bank-row-text">
               <span className="bank-guide-name">{name}</span>
               <span className="bank-row-sub">

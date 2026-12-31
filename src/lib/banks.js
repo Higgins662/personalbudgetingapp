@@ -335,7 +335,10 @@ const LIST = [
   union('Desert Financial Credit Union', 'www.desertfinancial.com', { aka: ['Desert Financial'] }),
   union('Digital Federal Credit Union', 'www.dcu.org', { aka: ['DCU'] }),
   union('Educators Credit Union (Wisconsin)', 'www.ecu.com'),
-  union('Ent Credit Union', 'www.ent.com'),
+  union('Ent Credit Union (now Wings)', 'www.ent.com', {
+    aka: ['Ent Credit Union'], as: 'Ent Credit Union',
+    note: 'Ent and Wings are now one credit union. If you joined through Wings, pick Wings Credit Union instead.',
+  }),
   union('ESL Federal Credit Union', 'www.esl.org'),
   union('Fairwinds Credit Union', 'www.fairwinds.org', { aka: ['Fairwinds'] }),
   union('First Community Credit Union', 'www.firstcommunity.com'),
@@ -404,6 +407,19 @@ const LIST = [
 
 const POPULAR_COUNT = 12
 
+/**
+ * Icons are each institution's own favicon, saved in public/banks/<id>.png.
+ * They're served from Veravo rather than fetched from the bank or an icon
+ * service, so nobody else learns which banks someone looks at. These have
+ * none that's usable (too small, missing, or their web software's default),
+ * so they show initials.
+ */
+const NO_ICON = new Set([
+  'bank-of-hawaii', 'bread-financial', 'cathay-bank', 'columbia-bank-west', 'commerce-bank', 'customers-bank',
+  'dollar-bank', 'east-west-bank', 'enterprise-bank-trust', 'first-financial-bank-ohio', 'nbt-bank',
+  'pinnacle-bank-southeast', 'seacoast-bank', 'security-service-federal-credit-union', 'united-bank-mid-atlantic',
+])
+
 export const KINDS = [
   { id: 'bank',   label: 'Banks' },
   { id: 'card',   label: 'Cards' },
@@ -417,15 +433,19 @@ const plain = s => s.normalize('NFKD').toLowerCase()
   .replace(/[^a-z0-9]+/g, ' ')
   .trim()
 
-export const BANKS = LIST.map((b, i) => ({
-  aka: [], find: [], steps: null, note: null, phone: false, noCsv: false, path: '/',
-  ...b,
-  as:      b.as ?? b.name,
-  id:      plain(b.name).replace(/ /g, '-'),
-  url:     `https://${b.site}${b.path ?? '/'}`,
-  domain:  b.site.replace(/^www\./, ''),
-  popular: i < POPULAR_COUNT,
-}))
+export const BANKS = LIST.map((b, i) => {
+  const id = plain(b.name).replace(/ /g, '-')
+  return {
+    aka: [], find: [], steps: null, note: null, phone: false, noCsv: false,
+    ...b,
+    id,
+    as:      b.as ?? b.name,
+    url:     `https://${b.site}${b.path ?? '/'}`,
+    domain:  b.site.replace(/^www\./, ''),
+    icon:    NO_ICON.has(id) ? null : `/banks/${id}.png`,
+    popular: i < POPULAR_COUNT,
+  }
+})
 
 export const POPULAR = BANKS.filter(b => b.popular)
 
